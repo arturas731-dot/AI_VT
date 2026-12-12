@@ -312,6 +312,61 @@ class FileAccessTests(unittest.TestCase):
         self.assertEqual(document_count, 0)
         self.assertEqual(chunk_count, 0)
 
+    def test_nested_file_is_indexed_and_removed_from_index(self):
+
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/nested/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Nested document content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+
+        with file_access.connect() as db:
+            documents = db.execute(
+                "SELECT filename FROM documents"
+            ).fetchall()
+
+            chunks = db.execute(
+                "SELECT content FROM document_chunks"
+            ).fetchall()
+
+        self.assertEqual(
+            documents,
+            [("data/nested/sample.txt",)]
+        )
+        self.assertEqual(
+            chunks,
+            [("Nested document content",)]
+        )
+
+        # Simulate the nested file being deleted.
+        with patch(
+            "src.file_access.list_files",
+            return_value=[]
+        ):
+            self.assertEqual(file_access.index_files(), 0)
+
+        with file_access.connect() as db:
+            document_count = db.execute(
+                "SELECT COUNT(*) FROM documents"
+            ).fetchone()[0]
+
+            chunk_count = db.execute(
+                "SELECT COUNT(*) FROM document_chunks"
+            ).fetchone()[0]
+
+        self.assertEqual(document_count, 0)
+        self.assertEqual(chunk_count, 0)
+
     def test_search_returns_relevant_document(self):
 
         file_access.initialize_file_database()
