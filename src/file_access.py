@@ -286,7 +286,14 @@ def index_files():
     for filename in files:
         content = read_file(filename)
 
-        if not content or content.startswith("Error:"):
+        if not content:
+            continue
+
+        if content.startswith("Error:"):
+            print(
+                f"[File indexing warning] Could not index "
+                f"'{filename}': {content}"
+            )
             continue
 
         hash_content = content

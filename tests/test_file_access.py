@@ -276,6 +276,53 @@ class FileAccessTests(unittest.TestCase):
 
         self.assertEqual(count, 1)
 
+    def test_unreadable_file_preserves_index_and_reports_warning(self):
+
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Original content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+
+        # Simulate a temporary read failure.
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Error: File is temporarily inaccessible."
+            ),
+            patch("builtins.print") as mock_print
+        ):
+            self.assertEqual(file_access.index_files(), 0)
+
+        with file_access.connect() as db:
+            documents = db.execute(
+                "SELECT filename FROM documents"
+            ).fetchall()
+
+            chunks = db.execute(
+                "SELECT content FROM document_chunks"
+            ).fetchall()
+
+        self.assertEqual(documents, [("data/sample.txt",)])
+        self.assertEqual(chunks, [("Original content",)])
+
+        mock_print.assert_called()
+        self.assertIn("data/sample.txt", str(mock_print.call_args))
+
     def test_deleted_file_is_removed_from_index(self):
 
         with (
