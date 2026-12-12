@@ -196,7 +196,7 @@ def split_into_chunks(content, chunk_size=500, overlap=80):
 
 
 def split_python_code(content):
-    """Split Python code into functions, classes and module sections."""
+    """Split Python code into definitions and complete module sections."""
 
     try:
         tree = ast.parse(content)
@@ -204,34 +204,52 @@ def split_python_code(content):
         return split_into_chunks(content)
 
     lines = content.splitlines()
-    chunks = []
+    definitions = []
 
-    # Extract top-level functions and classes
+    # Collect top-level functions and classes.
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            start = node.lineno - 1
-            end = node.end_lineno
+            decorator_lines = [
+                decorator.lineno
+                for decorator in node.decorator_list
+            ]
 
-            section = "\n".join(lines[start:end]).strip()
+            start_line = min([node.lineno] + decorator_lines) - 1
+            end_line = node.end_lineno
+
+            section = "\n".join(lines[start_line:end_line]).strip()
 
             if section:
-                chunks.append(section)
+                definitions.append((start_line, end_line, section))
 
-    # Keep module-level code and imports available too
-    if not chunks:
+    # Files without top-level definitions are split normally.
+    if not definitions:
         return split_into_chunks(content)
 
-    module_section = "\n".join(
-        lines[:min(len(lines), 40)]
-    ).strip()
+    chunks = []
+    position = 0
 
-    if module_section:
-        chunks.insert(0, module_section)
+    # Preserve all module-level code before and between definitions.
+    for start_line, end_line, section in definitions:
+        if position < start_line:
+            module_section = "\n".join(
+                lines[position:start_line]
+            ).strip()
+
+            if module_section:
+                chunks.extend(split_into_chunks(module_section))
+
+        chunks.append(section)
+        position = end_line
+
+    # Preserve everything after the final definition.
+    if position < len(lines):
+        module_section = "\n".join(lines[position:]).strip()
+
+        if module_section:
+            chunks.extend(split_into_chunks(module_section))
 
     return chunks
-
-
-
 
 def index_files():
     """Index new or modified text files without holding SQLite during embedding generation."""

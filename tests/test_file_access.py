@@ -142,6 +142,25 @@ class FileAccessTests(unittest.TestCase):
         self.assertIn("def first", combined)
         self.assertIn("class Example", combined)
 
+    def test_split_python_code_includes_module_code_after_definitions(self):
+        code = (
+            "import os\n\n"
+            "def helper():\n"
+            "    return 1\n\n"
+        )
+
+        code += "\n".join(
+            f"MODULE_SETTING_{i} = {i}"
+            for i in range(45)
+        )
+
+        result = file_access.split_python_code(code)
+        combined = "\n".join(result)
+
+        self.assertIn("def helper", combined)
+        self.assertIn("MODULE_SETTING_0 = 0", combined)
+        self.assertIn("MODULE_SETTING_44 = 44", combined)
+
     def test_invalid_python_uses_fallback_chunking(self):
         code = "def broken(:\n    pass"
 
