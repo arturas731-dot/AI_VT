@@ -3,9 +3,11 @@ import sounddevice as sd
 import numpy as np
 from faster_whisper import WhisperModel
 import time
+from pathlib import Path
 
 MODEL_SIZE = "small.en"
-MODEL_PATH = "models/whisper"
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+MODEL_PATH = str(PROJECT_DIR / "models" / "whisper")
 
 MICROPHONE_ID = 1
 SAMPLE_RATE = 16000

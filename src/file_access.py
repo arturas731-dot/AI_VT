@@ -11,16 +11,15 @@ import re
 from contextlib import contextmanager
 
 try:
-    from .memory import embed_text
+    from .memory import DB_PATH, embed_text
 except ImportError:
-    from memory import embed_text
+    from memory import DB_PATH, embed_text
 
 
 # Project paths
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_DIR / "data"
 SOURCE_DIR = PROJECT_DIR / "src"
-DB_PATH = PROJECT_DIR / "config" / "ai_memory.db"
 
 ALLOWED_DIRECTORIES = {
     DATA_DIR.resolve(),
