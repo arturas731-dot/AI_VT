@@ -731,6 +731,9 @@ def semantic_recall(
         try:
             stored_embedding = json.loads(embedding_json)
 
+            if not is_valid_vector(stored_embedding):
+                continue
+
             similarity = cosine_similarity(
                 query_embedding,
                 stored_embedding
@@ -835,6 +838,9 @@ def historical_semantic_recall(
         try:
             embedding = json.loads(embedding_json)
         except (json.JSONDecodeError, TypeError):
+            continue
+
+        if not is_valid_vector(embedding):
             continue
 
         similarity = cosine_similarity(

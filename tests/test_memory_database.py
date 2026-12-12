@@ -597,5 +597,66 @@ class MemoryDatabaseTests(unittest.TestCase):
 
                     mock_connect.assert_not_called()
 
+    def test_semantic_recall_skips_invalid_stored_embeddings(self):
+
+        with memory.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO memories
+                    (category, content, embedding, importance)
+                VALUES (?, ?, ?, ?)
+                """,
+                ("test", "Corrupted current memory", "null", "normal")
+            )
+
+        with (
+            patch("src.memory.embed_text", return_value=[1.0, 0.0]),
+        ):
+            results = memory.semantic_recall(
+                "test",
+                min_similarity=0.0
+            )
+
+        self.assertEqual(results, [])
+
+
+    def test_historical_semantic_recall_skips_invalid_stored_embeddings(self):
+
+        with memory.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO memories
+                    (category, content, importance)
+                VALUES (?, ?, ?)
+                """,
+                ("test", "Original memory", "normal")
+            )
+
+            db.execute(
+                """
+                INSERT INTO memory_history
+                    (memory_id, category, content, importance, embedding)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    "test",
+                    "Corrupted historical memory",
+                    "normal",
+                    "null"
+                )
+            )
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[1.0, 0.0]
+        ):
+            results = memory.historical_semantic_recall(
+                "test",
+                min_similarity=0.0
+            )
+
+        self.assertEqual(results, [])
+
 if __name__ == "__main__":
     unittest.main()
