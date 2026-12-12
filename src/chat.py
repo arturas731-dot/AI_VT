@@ -109,6 +109,11 @@ except ImportError:
     )
 
 try:
+    from .chat_history import ChatHistory
+except ImportError:
+    from chat_history import ChatHistory
+
+try:
     from .voice_input import listen_once
 except ImportError:
     try:
@@ -179,6 +184,12 @@ messages = [
     }
 ]
 
+# Persistent conversation storage
+conversation_store = ChatHistory()
+active_conversation_id = None
+
+# Restore only recent messages to fit the model context.
+RESTORE_MESSAGE_LIMIT = 18
 
 # Holds a possible memory correction until the user confirms it.
 pending_memory_update = None
@@ -186,7 +197,41 @@ pending_memory_update = None
 def initialize_assistant():
     """Initialize the database and prepare the assistant for startup."""
 
+    global active_conversation_id
+
     initialize()
+    conversation_store.initialize()
+
+    latest = conversation_store.get_latest_conversation()
+
+    if latest:
+        active_conversation_id = latest["id"]
+
+        restored_messages = conversation_store.load_messages(
+            active_conversation_id,
+            limit=RESTORE_MESSAGE_LIMIT
+        )
+
+        messages[:] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            *restored_messages
+        ]
+
+        print(
+            f"[Chat history] Restored conversation "
+            f"#{active_conversation_id} "
+            f"({len(restored_messages)} recent messages).\n"
+        )
+
+    else:
+        active_conversation_id = (
+            conversation_store.create_conversation()
+        )
+
+        print(
+            f"[Chat history] Started conversation "
+            f"#{active_conversation_id}.\n"
+        )
 
     print("AI Assistant started!")
     print(f"Chat model: {MODEL}")
@@ -1156,6 +1201,21 @@ User's latest message:
                 "Please try again."
             )
 
+        # Save the original user message and assistant reply.
+        try:
+            if active_conversation_id is not None:
+                conversation_store.add_exchange(
+                    active_conversation_id,
+                    user_input,
+                    answer
+                )
+
+        except Exception as history_error:
+            print(
+                f"[Chat history warning] "
+                f"Could not save conversation: {history_error}"
+            )
+
         messages.append({
             "role": "assistant",
             "content": answer
@@ -1622,8 +1682,13 @@ def get_help_text():
 
 GENERAL
   /help                         Show this command reference.
-  /clear                        Clear the current in-memory conversation context.
   /exit                         Exit the assistant.
+
+CHAT HISTORY
+  /clear                        Start a new conversation; save the old one.
+  /conversations                 List saved conversations.
+  /resume <ID>                  Resume a previous conversation.
+  /searchchat <query>           Search previous conversations.
 
 VOICE
   /voice                        Record and transcribe one spoken message.
@@ -1694,6 +1759,12 @@ def resolve_command_alias(user_input):
 
         "clear conversation": "/clear",
         "clear conversation history": "/clear",
+        "new conversation": "/clear",
+        "start new conversation": "/clear",
+
+        "show conversations": "/conversations",
+        "list conversations": "/conversations",
+        "show saved conversations": "/conversations",
 
         "show files": "/files",
         "list files": "/files"
@@ -1986,15 +2057,134 @@ if __name__ == "__main__":
 
             continue
 
-        # CLEAR CONVERSATION HISTORY
+        # LIST SAVED CONVERSATIONS
+        if user_input == "/conversations":
+
+            try:
+                conversations = conversation_store.list_conversations()
+
+                if conversations:
+                    print("AI: Saved conversations:")
+
+                    for item in conversations:
+                        print(
+                            f"[{item['id']}] "
+                            f"{item['title']} | "
+                            f"{item['message_count']} messages | "
+                            f"Updated: {item['updated_at']}"
+                        )
+                else:
+                    print("AI: No saved conversations found.")
+
+            except Exception as e:
+                print(f"AI: Could not list conversations: {e}")
+
+            print()
+            continue
+
+        # RESUME A PREVIOUS CONVERSATION
+        if user_input == "/resume" or user_input.startswith("/resume "):
+
+            try:
+                conversation_id = int(user_input[7:].strip())
+
+                conversation = conversation_store.get_conversation(
+                    conversation_id
+                )
+
+                if conversation is None:
+                    print("AI: Conversation not found.\n")
+                    continue
+
+                restored_messages = conversation_store.load_messages(
+                    conversation_id,
+                    limit=RESTORE_MESSAGE_LIMIT
+                )
+
+                active_conversation_id = conversation_id
+
+                messages[:] = [
+                    {
+                        "role": "system",
+                        "content": SYSTEM_PROMPT
+                    },
+                    *restored_messages
+                ]
+
+                print(
+                    f"AI: Resumed conversation #{conversation_id}: "
+                    f"{conversation['title']}\n"
+                )
+
+            except ValueError:
+                print("AI: Usage: /resume <ID>\n")
+
+            except Exception as e:
+                print(f"AI: Could not resume conversation: {e}\n")
+
+            continue
+
+        # SEARCH PREVIOUS CONVERSATIONS
+        if user_input == "/searchchat" or user_input.startswith("/searchchat "):
+
+            query = user_input[len("/searchchat"):].strip()
+
+            if not query:
+                print("AI: Usage: /searchchat <query>\n")
+                continue
+
+            try:
+                results = conversation_store.search_messages(query)
+
+                if results:
+                    print(f"AI: Found {len(results)} matching messages:")
+
+                    for item in results:
+                        content = " ".join(item["content"].split())
+
+                        if len(content) > 400:
+                            content = content[:397] + "..."
+
+                        print(
+                            f"\n[Conversation #{item['conversation_id']}] "
+                            f"[{item['role']}] "
+                            f"[{item['created_at']}]"
+                        )
+                        print(content)
+
+                else:
+                    print("AI: No matching messages found.")
+
+            except Exception as e:
+                print(f"AI: Could not search conversations: {e}")
+
+            print()
+            continue
+
+        # START A NEW CONVERSATION
         if user_input == "/clear":
 
-            messages[:] = [
-    {
-        "role": "system",
-        "content": SYSTEM_PROMPT
-    }
-]
+            try:
+                new_id = conversation_store.create_conversation()
+
+                active_conversation_id = new_id
+
+                messages[:] = [
+                    {
+                        "role": "system",
+                        "content": SYSTEM_PROMPT
+                    }
+                ]
+
+                print(
+                    f"AI: Started a new conversation #{new_id}. "
+                    "Previous conversations are saved.\n"
+                )
+
+            except Exception as e:
+                print(f"AI: Could not start a new conversation: {e}\n")
+
+            continue
 
             print("AI: Conversation history cleared.\n")
             continue
