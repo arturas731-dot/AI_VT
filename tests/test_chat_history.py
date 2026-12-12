@@ -2,13 +2,197 @@ import tempfile
 import unittest
 from pathlib import Path
 
-try:
-    from src.chat_history import ChatHistory
-except ImportError:
-    from chat_history import ChatHistory
+from src.chat_history import ChatHistory
 
 
 class ChatHistoryTests(unittest.TestCase):
+
+    def test_summary_is_initially_empty(self):
+        conversation_id = self.history.create_conversation()
+
+        self.assertIsNone(
+            self.history.get_summary(conversation_id)
+        )
+
+    def test_save_and_get_summary(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "I operate Haas VMCs.",
+            "You operate Haas VMCs."
+        )
+
+        saved_messages = self.history.load_messages_after(
+            conversation_id,
+            limit=2
+        )
+
+        checkpoint = saved_messages[-1]["id"]
+
+        self.history.save_summary(
+            conversation_id,
+            "The user operates Haas VMCs.",
+            checkpoint
+        )
+
+        summary = self.history.get_summary(conversation_id)
+
+        self.assertEqual(
+            summary["summary"],
+            "The user operates Haas VMCs."
+        )
+        self.assertEqual(
+            summary["through_message_id"],
+            checkpoint
+        )
+
+    def test_summary_checkpoint_must_be_assistant_message(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "First question",
+            "First answer"
+        )
+
+        messages = self.history.load_messages_after(
+            conversation_id,
+            limit=2
+        )
+
+        user_message_id = messages[0]["id"]
+
+        with self.assertRaises(ValueError):
+            self.history.save_summary(
+                conversation_id,
+                "A summary.",
+                user_message_id
+            )
+
+    def test_summary_checkpoint_cannot_move_backwards(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "First question",
+            "First answer"
+        )
+
+        self.history.add_exchange(
+            conversation_id,
+            "Second question",
+            "Second answer"
+        )
+
+        messages = self.history.load_messages_after(
+            conversation_id,
+            limit=4
+        )
+
+        first_checkpoint = messages[1]["id"]
+        second_checkpoint = messages[3]["id"]
+
+        self.history.save_summary(
+            conversation_id,
+            "First summary.",
+            second_checkpoint
+        )
+
+        with self.assertRaises(ValueError):
+            self.history.save_summary(
+                conversation_id,
+                "Older summary.",
+                first_checkpoint
+            )
+
+    def test_load_messages_after_checkpoint(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "First question",
+            "First answer"
+        )
+
+        self.history.add_exchange(
+            conversation_id,
+            "Second question",
+            "Second answer"
+        )
+
+        messages = self.history.load_messages_after(
+            conversation_id,
+            after_message_id=2
+        )
+
+        self.assertEqual(
+            [item["content"] for item in messages],
+            ["Second question", "Second answer"]
+        )
+
+    def test_summarization_preserves_recent_messages(self):
+        conversation_id = self.history.create_conversation()
+
+        for number in range(1, 6):
+            self.history.add_exchange(
+                conversation_id,
+                f"User message {number}",
+                f"Assistant reply {number}"
+            )
+
+        batch = self.history.load_messages_for_summarization(
+            conversation_id,
+            keep_recent=4,
+            min_batch=6
+        )
+
+        self.assertEqual(len(batch), 6)
+        self.assertEqual(batch[-1]["role"], "assistant")
+        self.assertEqual(
+            batch[-1]["content"],
+            "Assistant reply 3"
+        )
+
+    def test_summarization_waits_for_minimum_batch(self):
+        conversation_id = self.history.create_conversation()
+
+        for number in range(1, 5):
+            self.history.add_exchange(
+                conversation_id,
+                f"User message {number}",
+                f"Assistant reply {number}"
+            )
+
+        batch = self.history.load_messages_for_summarization(
+            conversation_id,
+            keep_recent=4,
+            min_batch=6
+        )
+
+        self.assertEqual(batch, [])
+
+    def test_summarization_respects_character_budget(self):
+        conversation_id = self.history.create_conversation()
+
+        for number in range(1, 4):
+            self.history.add_exchange(
+                conversation_id,
+                f"User message {number}",
+                f"Assistant reply {number}"
+            )
+
+        batch = self.history.load_messages_for_summarization(
+            conversation_id,
+            keep_recent=2,
+            min_batch=2,
+            max_chars=100
+        )
+
+        self.assertEqual(len(batch), 2)
+        self.assertEqual(batch[0]["role"], "user")
+        self.assertEqual(batch[1]["role"], "assistant")
+        self.assertEqual(batch[-1]["content"], "Assistant reply 1")
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -162,6 +346,44 @@ class ChatHistoryTests(unittest.TestCase):
                 "This conversation does not exist."
             )
 
+    def test_load_messages_without_limit(self):
+        conversation_id = self.history.create_conversation()
+
+        for number in range(1, 13):
+            self.history.add_exchange(
+                conversation_id,
+                f"User {number}",
+                f"Assistant {number}"
+            )
+
+        messages = self.history.load_messages(
+            conversation_id,
+            limit=None
+        )
+
+        self.assertEqual(len(messages), 24)
+        self.assertEqual(messages[0]["content"], "User 1")
+        self.assertEqual(messages[-1]["content"], "Assistant 12")
+
+    def test_load_messages_after_without_limit(self):
+        conversation_id = self.history.create_conversation()
+
+        for number in range(1, 13):
+            self.history.add_exchange(
+                conversation_id,
+                f"User {number}",
+                f"Assistant {number}"
+            )
+
+        messages = self.history.load_messages_after(
+            conversation_id,
+            after_message_id=10,
+            limit=None
+        )
+
+        self.assertEqual(len(messages), 14)
+        self.assertEqual(messages[0]["content"], "User 6")
+        self.assertEqual(messages[-1]["content"], "Assistant 12")
 
 if __name__ == "__main__":
     unittest.main()
