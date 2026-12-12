@@ -161,8 +161,6 @@ def list_files():
             if (
                 file_path.is_file()
                 and file_path.suffix.lower() in ALLOWED_EXTENSIONS
-                and "backup" not in file_path.stem.lower()
-                and "before_project_search" not in file_path.stem.lower()
             ):
                 files.append(
                     str(file_path.relative_to(PROJECT_DIR))

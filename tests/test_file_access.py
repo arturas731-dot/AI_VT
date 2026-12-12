@@ -106,7 +106,8 @@ class FileAccessTests(unittest.TestCase):
             result,
             [
                 str(Path("data") / "notes.txt"),
-                str(Path("src") / "example.py")
+                str(Path("src") / "example.py"),
+                str(Path("src") / "example_backup.py")
             ]
         )
 
