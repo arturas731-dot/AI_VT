@@ -1,8 +1,9 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
-from src.chat_history import ChatHistory
+from src.chat_history import ChatHistory, get_scope_permissions
 
 
 class ChatHistoryTests(unittest.TestCase):
@@ -299,6 +300,282 @@ class ChatHistoryTests(unittest.TestCase):
         self.assertEqual(conversations[1]["id"], second_id)
         self.assertEqual(conversations[0]["message_count"], 2)
 
+    def test_search_conversation_messages_stays_within_conversation(self):
+        conversation_id = self.history.create_conversation()
+        another_id = self.history.create_conversation()
+
+        self.history.add_message(
+            conversation_id,
+            "user",
+            "ORION archive retention is 45 days."
+        )
+
+        self.history.add_message(
+            another_id,
+            "user",
+            "ORION archive retention is 120 days."
+        )
+
+        results = self.history.search_conversation_messages(
+            conversation_id,
+            "What is the ORION archive retention?"
+        )
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(
+            results[0]["conversation_id"],
+            conversation_id
+        )
+        self.assertEqual(
+            results[0]["content"],
+            "ORION archive retention is 45 days."
+        )
+
+    def test_search_conversation_messages_ranks_relevant_messages(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_message(
+            conversation_id,
+            "user",
+            "ORION archive retention is being reviewed."
+        )
+
+        expected = (
+            "ORION completed-task archive retention is 45 days; "
+            "permanent deletion after 90 days remains unresolved."
+        )
+
+        self.history.add_message(
+            conversation_id,
+            "user",
+            expected
+        )
+
+        results = self.history.search_conversation_messages(
+            conversation_id,
+            "ORION archive retention 45 days 90 days unresolved"
+        )
+
+        self.assertGreaterEqual(len(results), 2)
+        self.assertEqual(results[0]["content"], expected)
+        self.assertGreater(results[0]["relevance"], results[1]["relevance"])
+
+    def test_search_conversation_messages_handles_empty_queries(self):
+        conversation_id = self.history.create_conversation()
+
+        self.assertEqual(
+            self.history.search_conversation_messages(
+                conversation_id,
+                " "
+            ),
+            []
+        )
+
+        self.assertEqual(
+            self.history.search_conversation_messages(
+                conversation_id,
+                "what is the"
+            ),
+            []
+        )
+
+    def test_search_conversation_messages_validates_arguments(self):
+        conversation_id = self.history.create_conversation()
+
+        with self.assertRaises(ValueError):
+            self.history.search_conversation_messages(
+                0,
+                "ORION"
+            )
+
+        with self.assertRaises(ValueError):
+            self.history.search_conversation_messages(
+                conversation_id,
+                "ORION",
+                limit=0
+            )
+
+        with self.assertRaises(ValueError):
+            self.history.search_conversation_messages(
+                conversation_id,
+                "ORION",
+                limit=True
+            )
+
+    def test_orion_regression_recovers_corrected_requirements_and_open_issues(self):
+        conversation_id = self.history.create_conversation(scope="test")
+
+        original_messages = [
+            "The ORION completed-task archive retention was initially set to 30 days.",
+            "Correction: ORION completed-task archive retention is 45 days, replacing the earlier 30-day requirement.",
+            "ORION has conflicting requirements: retain all tasks permanently, but permanently delete tasks older than 90 days. The retention-versus-deletion conflict remains unresolved pending clarification.",
+            "ORION CSV export happens only when explicitly requested and has a maximum of 500 rows.",
+            "ORION timestamp timezone is undecided; neither UTC nor local time has been selected.",
+            "The ORION repeated-record duplicate bug occurs at the CSV batch boundary; it has been observed but is not fixed.",
+            "ORION tests for duplicate IDs, invalid statuses, CSV batch boundaries, archive preservation and repeated-record handling have not yet been implemented."
+        ]
+
+        for message in original_messages:
+            self.history.add_message(
+                conversation_id,
+                "user",
+                message
+            )
+
+        regression_queries = [
+            (
+                "ORION archive retention days",
+                "45 days"
+            ),
+            (
+                "ORION permanently delete 90 days conflict unresolved",
+                "90 days"
+            ),
+            (
+                "ORION CSV explicitly requested 500 rows",
+                "500 rows"
+            ),
+            (
+                "ORION timestamp timezone UTC local undecided",
+                "neither UTC nor local time"
+            ),
+            (
+                "ORION repeated-record duplicate CSV batch boundary fixed",
+                "not fixed"
+            ),
+            (
+                "ORION duplicate IDs invalid statuses CSV batch archive preservation repeated-record tests implemented",
+                "not yet been implemented"
+            )
+        ]
+
+        for query, expected_content in regression_queries:
+            with self.subTest(query=query):
+                results = self.history.search_conversation_messages(
+                    conversation_id,
+                    query,
+                    limit=8
+                )
+
+                combined_content = "\n".join(
+                    item["content"] for item in results
+                )
+
+                self.assertIn(
+                    expected_content,
+                    combined_content
+                )
+
+        # Both the obsolete value and its correction remain recoverable.
+        archive_results = self.history.search_conversation_messages(
+            conversation_id,
+            "ORION archive retention days",
+            limit=8
+        )
+
+        archive_content = "\n".join(
+            item["content"] for item in archive_results
+        )
+
+        self.assertIn("30 days", archive_content)
+        self.assertIn("45 days", archive_content)
+
+
+    def test_original_conflict_retrieval_survives_summary_checkpoint(self):
+        conversation_id = self.history.create_conversation(scope="test")
+
+        original_conflict = (
+            "There are conflicting requirements: all tasks must be "
+            "retained permanently, but tasks older than 90 days must "
+            "also be permanently deleted. This conflict is unresolved. "
+            "Do not choose either requirement without clarification."
+        )
+
+        self.history.add_exchange(
+            conversation_id,
+            original_conflict,
+            "Both requirements remain unresolved."
+        )
+
+        original_messages = self.history.load_messages_after(
+            conversation_id,
+            limit=2
+        )
+
+        checkpoint = original_messages[-1]["id"]
+
+        # Deliberately omit the conflict from the rolling summary.
+        self.history.save_summary(
+            conversation_id,
+            "ORION project requirements summary.",
+            checkpoint
+        )
+
+        results = self.history.search_conversation_messages(
+            conversation_id,
+            "What happens to tasks older than 90 days?",
+            limit=8
+        )
+
+        matching_user_messages = [
+            item for item in results
+            if item["role"] == "user"
+            and "90 days" in item["content"]
+        ]
+
+        self.assertTrue(
+            matching_user_messages,
+            "Original conflict must remain searchable after summarization."
+        )
+
+        self.assertLess(
+            matching_user_messages[0]["message_id"],
+            checkpoint
+        )
+
+        self.assertIn(
+            "unresolved",
+            matching_user_messages[0]["content"].lower()
+        )
+
+
+    def test_search_conversation_messages_excludes_exact_question_echoes(self):
+        conversation_id = self.history.create_conversation()
+
+        query = "Under what circumstances can CSV export happen?"
+
+        self.history.add_message(conversation_id, "user", query)
+        self.history.add_message(conversation_id, "assistant", query)
+
+        original_fact = (
+            "CSV export happens only when explicitly requested. "
+            "Maximum export size is 500 rows."
+        )
+
+        self.history.add_message(
+            conversation_id,
+            "user",
+            original_fact
+        )
+
+        results = self.history.search_conversation_messages(
+            conversation_id,
+            query,
+            limit=8
+        )
+
+        self.assertTrue(results)
+        self.assertEqual(results[0]["content"], original_fact)
+
+        for item in results:
+            normalized = " ".join(
+                item["content"].casefold().split()
+            )
+            self.assertNotEqual(
+                normalized.rstrip("?!.,"),
+                query.casefold().rstrip("?!.,")
+            )
+
     def test_search_messages(self):
         conversation_id = self.history.create_conversation()
 
@@ -384,6 +661,118 @@ class ChatHistoryTests(unittest.TestCase):
         self.assertEqual(len(messages), 14)
         self.assertEqual(messages[0]["content"], "User 6")
         self.assertEqual(messages[-1]["content"], "Assistant 12")
+
+    def test_new_conversation_defaults_to_personal_scope(self):
+        conversation_id = self.history.create_conversation()
+
+        conversation = self.history.get_conversation(
+            conversation_id
+        )
+
+        self.assertEqual(conversation["scope"], "personal")
+
+    def test_create_conversation_with_project_scope(self):
+        conversation_id = self.history.create_conversation(
+            scope="project"
+        )
+
+        conversation = self.history.get_conversation(
+            conversation_id
+        )
+
+        self.assertEqual(conversation["scope"], "project")
+
+    def test_create_conversation_with_test_scope(self):
+        conversation_id = self.history.create_conversation(
+            scope="test"
+        )
+
+        conversation = self.history.get_conversation(
+            conversation_id
+        )
+
+        self.assertEqual(conversation["scope"], "test")
+
+    def test_invalid_scope_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.history.create_conversation(
+                scope="unknown"
+            )
+
+    def test_existing_database_migrates_to_personal_scope(self):
+        legacy_path = Path(self.temp_dir.name) / "legacy.db"
+
+        db = sqlite3.connect(legacy_path)
+
+        try:
+            with db:
+                db.execute("""
+                    CREATE TABLE conversations (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        title TEXT NOT NULL DEFAULT 'New conversation',
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+
+                db.execute("""
+                    INSERT INTO conversations (title)
+                    VALUES ('Old conversation')
+                """)
+
+        finally:
+            db.close()
+
+        legacy_history = ChatHistory(legacy_path)
+        legacy_history.initialize()
+
+        conversation = legacy_history.get_conversation(1)
+
+        self.assertEqual(conversation["title"], "Old conversation")
+        self.assertEqual(conversation["scope"], "personal")
+
+    def test_conversation_listing_includes_scope(self):
+        conversation_id = self.history.create_conversation(
+            scope="project"
+        )
+
+        conversations = self.history.list_conversations()
+
+        self.assertEqual(conversations[0]["id"], conversation_id)
+        self.assertEqual(conversations[0]["scope"], "project")
+
+    def test_personal_scope_permissions(self):
+        permissions = get_scope_permissions("personal")
+
+        self.assertTrue(permissions["personal_memory"])
+        self.assertTrue(permissions["project_files"])
+        self.assertTrue(permissions["automatic_memory"])
+
+    def test_project_scope_permissions(self):
+        permissions = get_scope_permissions("project")
+
+        self.assertFalse(permissions["personal_memory"])
+        self.assertTrue(permissions["project_files"])
+        self.assertFalse(permissions["automatic_memory"])
+
+    def test_test_scope_permissions(self):
+        permissions = get_scope_permissions("test")
+
+        self.assertFalse(permissions["personal_memory"])
+        self.assertFalse(permissions["project_files"])
+        self.assertFalse(permissions["automatic_memory"])
+
+    def test_unknown_scope_permissions_rejected(self):
+        with self.assertRaises(ValueError):
+            get_scope_permissions("unknown")
+
+    def test_scope_permissions_cannot_modify_defaults(self):
+        permissions = get_scope_permissions("test")
+        permissions["personal_memory"] = True
+
+        self.assertFalse(
+            get_scope_permissions("test")["personal_memory"]
+        )
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 """Persistent conversation storage using the assistant's SQLite database."""
 
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,6 +13,40 @@ DEFAULT_DB_PATH = BASE_DIR / "config" / "ai_memory.db"
 NEW_CONVERSATION_TITLE = "New conversation"
 MAX_TITLE_LENGTH = 60
 
+CONVERSATION_SCOPES = {
+    "personal",
+    "project",
+    "test"
+}
+
+DEFAULT_CONVERSATION_SCOPE = "personal"
+
+SCOPE_PERMISSIONS = {
+    "personal": {
+        "personal_memory": True,
+        "project_files": True,
+        "automatic_memory": True
+    },
+    "project": {
+        "personal_memory": False,
+        "project_files": True,
+        "automatic_memory": False
+    },
+    "test": {
+        "personal_memory": False,
+        "project_files": False,
+        "automatic_memory": False
+    }
+}
+
+
+def get_scope_permissions(scope):
+    """Return a copy of the permission settings for a conversation scope."""
+
+    if scope not in SCOPE_PERMISSIONS:
+        raise ValueError(f"Unknown conversation scope: {scope}")
+
+    return SCOPE_PERMISSIONS[scope].copy()
 
 class ChatHistory:
     """Store and retrieve conversations independently of long-term memories."""
@@ -45,15 +80,33 @@ class ChatHistory:
         )
 
         with self._connection() as db:
+            # Create conversations table
             db.execute("""
                 CREATE TABLE IF NOT EXISTS conversations (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     title TEXT NOT NULL DEFAULT 'New conversation',
+                    scope TEXT NOT NULL DEFAULT 'personal'
+                        CHECK (scope IN ('personal', 'project', 'test')),
                     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            # Migrate existing databases
+            conversation_columns = {
+                row["name"]
+                for row in db.execute(
+                    "PRAGMA table_info(conversations)"
+                ).fetchall()
+            }
 
+            if "scope" not in conversation_columns:
+                db.execute("""
+                    ALTER TABLE conversations
+                    ADD COLUMN scope TEXT NOT NULL DEFAULT 'personal'
+                    CHECK (scope IN ('personal', 'project', 'test'))
+                """)
+
+            # Create conversation messages table
             db.execute("""
                 CREATE TABLE IF NOT EXISTS conversation_messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,7 +160,7 @@ class ChatHistory:
 
     def _check_conversation(self, db, conversation_id):
         row = db.execute(
-            "SELECT id, title FROM conversations WHERE id = ?",
+            "SELECT id, title, scope FROM conversations WHERE id = ?",
             (conversation_id,)
         ).fetchone()
 
@@ -141,19 +194,28 @@ class ChatHistory:
                 WHERE id = ?
             """, (self._make_title(content), conversation_id))
 
-    def create_conversation(self, title=NEW_CONVERSATION_TITLE):
+    def create_conversation(
+        self,
+        title=NEW_CONVERSATION_TITLE,
+        scope=DEFAULT_CONVERSATION_SCOPE
+    ):
         """Create a new, empty conversation and return its ID."""
 
         if not isinstance(title, str) or not title.strip():
             title = NEW_CONVERSATION_TITLE
 
+        if scope not in CONVERSATION_SCOPES:
+            raise ValueError(
+                f"Invalid conversation scope: {scope}"
+            )
+
         title = " ".join(title.split())[:MAX_TITLE_LENGTH]
 
         with self._connection() as db:
             cursor = db.execute("""
-                INSERT INTO conversations (title)
-                VALUES (?)
-            """, (title,))
+                INSERT INTO conversations (title, scope)
+                VALUES (?, ?)
+            """, (title, scope))
 
             return cursor.lastrowid
 
@@ -162,7 +224,7 @@ class ChatHistory:
 
         with self._connection() as db:
             row = db.execute("""
-                SELECT id, title, created_at, updated_at
+                SELECT id, title, scope, created_at, updated_at
                 FROM conversations
                 WHERE id = ?
             """, (conversation_id,)).fetchone()
@@ -174,7 +236,7 @@ class ChatHistory:
 
         with self._connection() as db:
             row = db.execute("""
-                SELECT id, title, created_at, updated_at
+                SELECT id, title, scope, created_at, updated_at
                 FROM conversations
                 ORDER BY updated_at DESC, id DESC
                 LIMIT 1
@@ -495,6 +557,7 @@ class ChatHistory:
                     c.title,
                     c.created_at,
                     c.updated_at,
+                    c.scope,
                     COUNT(m.id) AS message_count
                 FROM conversations AS c
                 LEFT JOIN conversation_messages AS m
@@ -542,3 +605,120 @@ class ChatHistory:
             """, (pattern, limit)).fetchall()
 
             return [dict(row) for row in rows]
+
+
+    def search_conversation_messages(
+        self,
+        conversation_id,
+        query,
+        limit=8
+    ):
+        """Search original messages within one conversation only."""
+
+        if (
+            isinstance(conversation_id, bool)
+            or not isinstance(conversation_id, int)
+            or conversation_id < 1
+        ):
+            raise ValueError("Conversation ID must be a positive integer.")
+
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("Search limit must be a positive integer.")
+
+        if not isinstance(query, str) or not query.strip():
+            return []
+
+        stop_words = {
+            "about", "after", "again", "also", "and", "any", "are",
+            "because", "been", "before", "being", "but", "can",
+            "could", "did", "does", "for", "from", "give", "has",
+            "have", "how", "into", "its", "just", "me", "more",
+            "most", "my", "not", "our", "please", "same", "should",
+            "show", "that", "the", "their", "them", "then", "there",
+            "these", "they", "this", "those", "through", "was",
+            "were", "what", "when", "where", "which", "who", "why",
+            "will", "with", "would", "you", "your"
+        }
+
+        terms = []
+
+        for term in re.findall(
+            r"[a-z0-9]+(?:[._/-][a-z0-9]+)*",
+            query.lower()
+        ):
+            if term in stop_words:
+                continue
+
+            if len(term) < 3 and not term.isdigit():
+                continue
+
+            if term not in terms:
+                terms.append(term)
+
+        if not terms:
+            return []
+
+        # Limit the number of SQL conditions for long user questions.
+        terms = terms[:12]
+
+        patterns = [
+            "%" + term
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_")
+            + "%"
+            for term in terms
+        ]
+
+        score_expression = " + ".join(
+            "(CASE WHEN LOWER(m.content) LIKE ? ESCAPE '!' "
+            "THEN 1 ELSE 0 END)"
+            for _ in terms
+        )
+
+        match_expression = " OR ".join(
+            "LOWER(m.content) LIKE ? ESCAPE '!'"
+            for _ in terms
+        )
+
+        with self._connection() as db:
+            rows = db.execute(f"""
+                SELECT
+                    m.id AS message_id,
+                    m.conversation_id,
+                    m.role,
+                    m.content,
+                    m.created_at,
+                    ({score_expression}) AS relevance
+                FROM conversation_messages AS m
+                WHERE m.conversation_id = ?
+                  AND ({match_expression})
+                ORDER BY relevance DESC, m.id DESC
+                LIMIT ?
+            """, (
+                *patterns,
+                conversation_id,
+                *patterns,
+                limit * 4
+            )).fetchall()
+
+        records = [dict(row) for row in rows]
+
+        # Remove messages that merely repeat the search question.
+        # These add keyword matches but provide no useful evidence.
+        query_key = " ".join(
+            re.findall(r"[a-z0-9]+", query.casefold())
+        )
+
+        filtered = [
+            item
+            for item in records
+            if " ".join(
+                re.findall(
+                    r"[a-z0-9]+",
+                    item["content"].casefold()
+                )
+            ) != query_key
+        ]
+
+        return filtered[:limit]
