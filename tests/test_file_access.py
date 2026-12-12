@@ -458,6 +458,22 @@ class FileAccessTests(unittest.TestCase):
         self.assertIn("data/example.txt", result)
         self.assertIn("useful information", result)
 
+    def test_search_rejects_invalid_top_k(self):
+        invalid_values = [0, -1, None, "5", 1.5, True, False]
+
+        for value in invalid_values:
+            with self.subTest(top_k=value):
+                with patch(
+                    "src.file_access.index_files"
+                ) as mock_index:
+                    result = file_access.search_files(
+                        "test query",
+                        top_k=value
+                    )
+
+                self.assertEqual(result, "")
+                mock_index.assert_not_called()
+
     def test_search_tie_ranks_filenames_alphabetically(self):
 
         file_access.initialize_file_database()

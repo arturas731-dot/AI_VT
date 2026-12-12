@@ -470,6 +470,13 @@ def search_files(query, top_k=5):
     if not isinstance(query, str) or not query.strip():
         return ""
 
+    if (
+        isinstance(top_k, bool)
+        or not isinstance(top_k, int)
+        or top_k <= 0
+    ):
+        return ""
+
     index_files()
 
     query_embedding = embed_text(query)
