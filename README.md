@@ -49,8 +49,8 @@ Known current limitations:
 
 ## Requirements
 
-- Windows 10/11.
-- Python 3.11 (the current development environment uses Python 3.11.18).
+- Windows 10/11 with an interactive desktop session for GUI automation.
+- Python 3.11 or newer (the current development environment uses Python 3.11.18).
 - Conda is recommended because the current project environment is named
   `ai_vtuber`.
 - Ollama installed and running locally.
