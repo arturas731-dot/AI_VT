@@ -508,5 +508,94 @@ class MemoryDatabaseTests(unittest.TestCase):
             ]
         )
 
+    def test_semantic_recall_rejects_invalid_inputs(self):
+
+        invalid_calls = [
+            lambda: memory.semantic_recall(None),
+            lambda: memory.semantic_recall("test", limit=0),
+            lambda: memory.semantic_recall("test", limit=-1),
+            lambda: memory.semantic_recall("test", limit=True),
+            lambda: memory.semantic_recall("test", limit="5"),
+            lambda: memory.semantic_recall(
+                "test", min_similarity=float("nan")
+            ),
+            lambda: memory.semantic_recall(
+                "test", min_similarity=2.0
+            ),
+            lambda: memory.semantic_recall(
+                "test", relevance_margin=-0.1
+            ),
+        ]
+
+        for call in invalid_calls:
+            with self.subTest(call=call):
+                with (
+                    patch("src.memory.embed_text") as mock_embed,
+                    patch("src.memory.connect") as mock_connect
+                ):
+                    self.assertEqual(call(), [])
+
+                mock_embed.assert_not_called()
+                mock_connect.assert_not_called()
+
+    def test_historical_semantic_recall_rejects_invalid_inputs(self):
+
+        invalid_calls = [
+            lambda: memory.historical_semantic_recall(None),
+            lambda: memory.historical_semantic_recall("test", limit=0),
+            lambda: memory.historical_semantic_recall("test", limit=-1),
+            lambda: memory.historical_semantic_recall("test", limit=True),
+            lambda: memory.historical_semantic_recall("test", limit="5"),
+            lambda: memory.historical_semantic_recall(
+                "test", min_similarity=float("nan")
+            ),
+            lambda: memory.historical_semantic_recall(
+                "test", min_similarity=2.0
+            ),
+        ]
+
+        for call in invalid_calls:
+            with self.subTest(call=call):
+                with (
+                    patch("src.memory.embed_text") as mock_embed,
+                    patch("src.memory.connect") as mock_connect
+                ):
+                    self.assertEqual(call(), [])
+
+                mock_embed.assert_not_called()
+                mock_connect.assert_not_called()
+
+    def test_semantic_recall_rejects_invalid_query_embeddings(self):
+
+        for recall_function in (
+            memory.semantic_recall,
+            memory.historical_semantic_recall
+        ):
+            for invalid_embedding in (
+                None,
+                [],
+                [float("nan"), 0.0],
+                [float("inf"), 0.0],
+                [True, 0.0],
+                ["invalid", 0.0]
+            ):
+                with self.subTest(
+                    function=recall_function.__name__,
+                    embedding=invalid_embedding
+                ):
+                    with (
+                        patch(
+                            "src.memory.embed_text",
+                            return_value=invalid_embedding
+                        ),
+                        patch("src.memory.connect") as mock_connect
+                    ):
+                        self.assertEqual(
+                            recall_function("test query"),
+                            []
+                        )
+
+                    mock_connect.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

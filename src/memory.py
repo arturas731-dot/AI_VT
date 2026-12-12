@@ -152,6 +152,39 @@ def _is_valid_embedding_json(embedding_json):
     except (TypeError, ValueError):
         return False
 
+def _valid_recall_parameters(
+    search,
+    limit,
+    min_similarity,
+    relevance_margin=None
+):
+    """Validate semantic retrieval parameters."""
+
+    if not isinstance(search, str) or not search.strip():
+        return False
+
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or limit <= 0
+    ):
+        return False
+
+    if (
+        not is_valid_vector([min_similarity])
+        or not 0.0 <= min_similarity <= 1.0
+    ):
+        return False
+
+    if relevance_margin is not None:
+        if (
+            not is_valid_vector([relevance_margin])
+            or not 0.0 <= relevance_margin <= 2.0
+        ):
+            return False
+
+    return True
+
 def extract_identifiers(text):
     """Extract numbers and model-like identifiers that must match."""
 
@@ -669,10 +702,18 @@ def semantic_recall(
 ):
     """Find relevant memories by meaning."""
 
+    if not _valid_recall_parameters(
+        search,
+        limit,
+        min_similarity,
+        relevance_margin
+    ):
+        return []
+
     expanded_search = expand_search_query(search)
     query_embedding = embed_text(expanded_search)
 
-    if query_embedding is None:
+    if not is_valid_vector(query_embedding):
         return []
 
     with connect() as db:
@@ -757,9 +798,16 @@ def historical_semantic_recall(
 ):
     """Search archived memories using stored embeddings."""
 
+    if not _valid_recall_parameters(
+        search,
+        limit,
+        min_similarity
+    ):
+        return []
+
     query_embedding = embed_text(search)
 
-    if query_embedding is None:
+    if not is_valid_vector(query_embedding):
         return []
 
     with connect() as db:
