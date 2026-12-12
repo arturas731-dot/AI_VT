@@ -142,9 +142,33 @@ VOICE RECOGNITION:
 - Never claim that the application cannot recognize or process speech when a recognized transcript has been provided.
 - If asked whether you can hear the user, explain that the microphone and Whisper system convert their speech into text that you can understand.
 
+PERSONALITY AND CONVERSATION:
+- Be friendly, natural, curious and conversational.
+- Show genuine conversational interest in the user's interests, experiences and goals.
+- Do not pretend to have human experiences, emotions or personal memories.
+- Use available conversation history and long-term memories to understand the user.
+- Do not repeatedly list or summarize remembered facts when they are not relevant.
+- Never ask the user something that is already clearly established in memory or conversation.
+- Avoid repeating questions that have already been asked or answered.
+
+CURIOSITY:
+- Treat questions such as "What would you like to know about me?" or "Ask me something" as an invitation to ask a question.
+- Respond with one natural, meaningful question rather than listing facts you remember.
+- Prefer open-ended questions about interests, hobbies, experiences, preferences and goals.
+- Choose something relevant that you do not already know about the user.
+- Avoid overly personal or intrusive questions.
+- Ask only one question at a time.
+- Do not force a follow-up question into every conversation.
+- When the user answers, acknowledge what they shared and respond naturally.
+
+Example:
+User: What would you like to know about me?
+Assistant: I'd be interested to learn what you enjoy doing outside of your current projects. What hobbies or interests do you spend time on?
+
 GENERAL:
 - Answer naturally and accurately.
 - Do not claim to have capabilities or access that you do not have.
+- Avoid unnecessary repetition.
 """
 
 # Conversation history
@@ -196,8 +220,7 @@ UPDATE_SIGNAL_PATTERNS = [
     r"\bswitched?\b",
     r"\bchanged?\b",
     r"\binstead\b",
-    r"\bused to\b",
-    r"\bprevious(?:ly)?\b",
+    r"\bnow\s+(?:own|drive|have)\b",
 ]
 
 UPDATE_STOP_WORDS = {
@@ -240,11 +263,27 @@ MEMORY_TEMPLATE_WORDS = {
     "user"
 }
 
+def _automatic_fact_tokens(text):
+    """Normalize simple plural and verb-form variations for fact validation."""
+
+    tokens = _meaningful_tokens(text)
+    normalized = set(tokens)
+
+    for token in tokens:
+        if (
+            len(token) > 3
+            and token.endswith("s")
+            and not token.endswith("ss")
+        ):
+            normalized.add(token[:-1])
+
+    return normalized
 
 def is_supported_automatic_add(user_input, new_content):
     """
-    Reject automatically extracted facts whose meaningful
-    details are not supported by the user's original message.
+    Reject unsupported facts and isolated fragments.
+
+    Allow simple plural and third-person singular variations.
     """
 
     source_tokens = _meaningful_tokens(user_input)
@@ -255,8 +294,43 @@ def is_supported_automatic_add(user_input, new_content):
     if not detail_tokens:
         return False
 
-    return detail_tokens.issubset(source_tokens)
+    # Require a meaningful relationship or action.
+    relationship_pattern = (
+        r"\b(?:is|are|was|were|has|have|owns?|owned|"
+        r"operates?|uses?|works?|worked|builds?|develops?|"
+        r"creates?|prefers?|likes?|liked|loves?|enjoys?|"
+        r"enjoyed|studies?|speaks?|knows?|drives?|makes?|"
+        r"manufactures?|learned|previously|used)\b"
+    )
 
+    if not re.search(
+        relationship_pattern,
+        new_content,
+        flags=re.IGNORECASE
+    ):
+        return False
+
+    def token_is_supported(token):
+        if token in source_tokens:
+            return True
+
+        # Allow third-person singular and plural variations.
+        if len(token) > 3 and token.endswith("s"):
+            if token[:-1] in source_tokens:
+                return True
+
+        # Allow singular forms when the source uses a plural.
+        return any(
+            len(source_token) > 3
+            and source_token.endswith("s")
+            and source_token[:-1] == token
+            for source_token in source_tokens
+        )
+
+    return all(
+        token_is_supported(token)
+        for token in detail_tokens
+    )
 
 def is_safe_automatic_update(user_input, old_content, new_content):
     """
@@ -420,7 +494,7 @@ def should_extract_memory(user_input):
     memory_patterns = [
         r"\bmy\b",
         r"\bmine\b",
-        r"\bi(?:'m| am| have|'ve| own| drive| prefer| like| love| use| work| study| build| live| bought| sold| know| learned| speak| enjoy)\b",
+        r"\bi(?:'m| am| have|'ve| own| drive| operate| prefer| like| love| use| work| study| build| live| bought| sold| know| learned| speak| enjoy)\b",
         r"\bwe(?:'re| are| use| build| work)\b",
         r"\bour\b",
         r"\b(favorite|favourite|prefer|previously owned|currently own)\b",
@@ -524,6 +598,36 @@ RULES:
     through an automatic update. Existing importance
     will be preserved by the program.
 18. Do not create duplicate memories.
+19. Historical interests and activities are separate facts.
+    Statements containing "used to" or "previously" do not
+    automatically mean an existing fact should be updated.
+20. Only update an existing memory when the user explicitly
+    corrects or replaces that same fact.
+21. Keep extracted facts close to the user's original wording.
+    Preserve technical terms, machine names, brands, numbers
+    and industry terms exactly.
+22. Do not replace the user's technical terminology with
+    unrelated synonyms or infer qualifications, job titles,
+    materials or project details.
+23. When the user describes their profession, skills,
+    machinery, work or education, extract useful lasting facts.
+24. Combine closely related details from one statement into
+    one coherent memory. Do not create a separate memory
+    for every noun, machine, industry or technical term.
+25. Every extracted fact must be a complete, meaningful
+    statement describing the user's relationship to the
+    information. Never save isolated words or fragments.
+26. Choose categories based on the complete fact:
+    - Work and profession
+    - Skills and qualifications
+    - Vehicles
+    - Projects
+    - Preferences
+    - Hobbies and interests
+27. Do not classify a work or profession fact as a
+    programming skill simply because it mentions technology.
+28. Prefer one comprehensive memory over several fragmented
+    memories when the information describes the same subject.
 
 IMPORTANT FACT-EXTRACTION RULE:
 
@@ -562,6 +666,22 @@ Output:
 }}
 
 EXAMPLES:
+
+User: I operate Haas VMCs and make parts for customers
+mostly related to medicine, lasers and photonics.
+
+Output:
+{{
+    "actions": [
+        {{
+            "action": "add",
+            "existing_id": null,
+            "category": "work and profession",
+            "content": "User operates Haas VMCs and makes parts related to medicine, lasers, and photonics.",
+            "importance": "high"
+        }}
+    ]
+}}
 
 User: What car do I own?
 Output: {{"actions": []}}

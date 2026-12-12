@@ -24,6 +24,8 @@ from src.chat import (
     is_stop_voice_command,
     get_help_text,
     initialize_assistant,
+    is_safe_automatic_update,
+    is_plausible_conflict,
 )
 
 
@@ -263,6 +265,108 @@ class AssistantLogicTests(unittest.TestCase):
             "Hello there"
         )
 
+    def test_cnc_work_fact_accepts_simple_word_variations(self):
+        self.assertTrue(
+            is_supported_automatic_add(
+                "I operate Haas vmc's and make a lot of parts "
+                "for all kinds of different customers mostly "
+                "related to medicine, lasers and photonics.",
+                "User operates Haas VMCs and makes parts "
+                "related to medicine, lasers and photonics."
+            )
+        )
+
+
+    def test_automatic_add_rejects_invented_work_details(self):
+        self.assertFalse(
+            is_supported_automatic_add(
+                "I operate Haas VMCs and make parts for customers.",
+                "User operates Haas VMCs and manufactures "
+                "aerospace components for defense customers."
+            )
+        )
+
+
+    def test_historical_hobby_is_supported_as_separate_memory(self):
+        self.assertTrue(
+            is_supported_automatic_add(
+                "I used to like tinkering with car's, "
+                "but now it just feels like a chore.",
+                "User used to like tinkering with cars; "
+                "it now feels like a chore."
+            )
+        )
+
+
+    def test_historical_hobby_does_not_update_vehicle_memory(self):
+        user_input = (
+            "I used to like tinkering with cars, "
+            "but now it feels like a chore."
+        )
+
+        old_fact = "User owns a BMW 530d E61"
+        new_fact = "User used to like tinkering with cars"
+
+        self.assertFalse(
+            is_safe_automatic_update(
+                user_input, old_fact, new_fact
+            )
+        )
+
+        self.assertFalse(
+            is_plausible_conflict(
+                user_input, old_fact, new_fact
+            )
+        )
+
+
+    def test_explicit_vehicle_replacement_is_still_allowed(self):
+        self.assertTrue(
+            is_safe_automatic_update(
+                "I sold my BMW 530d E61 and bought "
+                "a BMW 530e G31.",
+                "User owns a BMW 530d E61",
+                "User owns a BMW 530e G31"
+            )
+        )
+
+
+    def test_short_cnc_statement_triggers_memory_extraction(self):
+        self.assertTrue(
+            should_extract_memory("I operate Haas VMCs.")
+        )
+
+    def test_automatic_add_rejects_isolated_fact_fragments(self):
+        source = (
+            "I operate Haas VMCs and make parts related "
+            "to medicine, lasers and photonics."
+        )
+
+        for fragment in [
+            "Haas VMCs",
+            "Medicine",
+            "Lasers",
+            "Photonics"
+        ]:
+            with self.subTest(fragment=fragment):
+                self.assertFalse(
+                    is_supported_automatic_add(source, fragment)
+                )
+
+    def test_cnc_fact_accepts_verb_form_variations(self):
+        source = (
+            "I operate Haas VMCs and make parts for customers "
+            "mostly related to medicine, lasers and photonics."
+        )
+
+        fact = (
+            "User operates Haas VMCs and makes parts related "
+            "to medicine, lasers, and photonics."
+        )
+
+        self.assertTrue(
+            is_supported_automatic_add(source, fact)
+        )
 
 if __name__ == "__main__":
     unittest.main()
