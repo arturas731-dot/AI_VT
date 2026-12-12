@@ -276,6 +276,141 @@ class FileAccessTests(unittest.TestCase):
 
         self.assertEqual(count, 1)
 
+    def test_embedding_failure_preserves_existing_index_and_retries(self):
+
+        # First, successfully index the original content.
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Original content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+
+        # Simulate an embedding failure after the file changes.
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Updated content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=None
+            ),
+            patch("builtins.print") as mock_print
+        ):
+            self.assertEqual(file_access.index_files(), 0)
+
+        # The previous successfully indexed content must survive.
+        with file_access.connect() as db:
+            chunks = db.execute(
+                "SELECT content, embedding FROM document_chunks"
+            ).fetchall()
+
+        self.assertEqual(
+            chunks,
+            [("Original content", json.dumps([1.0, 0.0]))]
+        )
+
+        mock_print.assert_called()
+        self.assertIn("data/sample.txt", str(mock_print.call_args))
+
+        # Retry after embeddings become available.
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Updated content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[0.0, 1.0]
+            )
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+
+        with file_access.connect() as db:
+            chunks = db.execute(
+                "SELECT content, embedding FROM document_chunks"
+            ).fetchall()
+
+        self.assertEqual(
+            chunks,
+            [("Updated content", json.dumps([0.0, 1.0]))]
+        )
+
+    def test_existing_invalid_embedding_is_regenerated(self):
+
+        content = "Existing document content"
+
+        # First, create a normally indexed document.
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value=content
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+
+        # Simulate an invalid embedding left by an earlier indexing version.
+        with file_access.connect() as db:
+            db.execute(
+                "UPDATE document_chunks SET embedding = ?",
+                ("null",)
+            )
+
+        # The file content and hash remain unchanged.
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value=content
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[0.0, 1.0]
+            ) as mock_embedding
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+
+        mock_embedding.assert_called_once_with(content)
+
+        with file_access.connect() as db:
+            chunks = db.execute(
+                "SELECT content, embedding FROM document_chunks"
+            ).fetchall()
+
+        self.assertEqual(
+            chunks,
+            [(content, json.dumps([0.0, 1.0]))]
+        )
+
     def test_unreadable_file_preserves_index_and_reports_warning(self):
 
         with (

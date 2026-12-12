@@ -262,6 +262,22 @@ def split_python_code(content):
 
     return chunks
 
+def _is_valid_embedding(embedding):
+    """Check that an embedding is a non-empty finite numeric vector."""
+
+    if not isinstance(embedding, (list, tuple)) or not embedding:
+        return False
+
+    try:
+        return all(
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and math.isfinite(value)
+            for value in embedding
+        )
+    except (OverflowError, TypeError, ValueError):
+        return False
+
 def index_files():
     """Index new or modified text files without holding SQLite during embedding generation."""
 
@@ -271,14 +287,33 @@ def index_files():
     files = list_files()
     current_filenames = set(files)
 
-    # Read existing document records and close the connection.
+    # Read existing documents and identify invalid stored embeddings.
+    existing_files = {}
+    invalid_embedding_files = set()
+
     with connect() as db:
-        existing_files = {
-            row[1]: (row[0], row[2])
-            for row in db.execute(
-                "SELECT id, filename, file_hash FROM documents"
-            )
-        }
+        rows = db.execute("""
+            SELECT documents.id,
+                   documents.filename,
+                   documents.file_hash,
+                   document_chunks.id,
+                   document_chunks.embedding
+            FROM documents
+            LEFT JOIN document_chunks
+                ON documents.id = document_chunks.document_id
+        """).fetchall()
+
+    for document_id, filename, file_hash, chunk_id, stored_embedding in rows:
+        existing_files[filename] = (document_id, file_hash)
+
+        if chunk_id is not None:
+            try:
+                embedding = json.loads(stored_embedding)
+            except (TypeError, json.JSONDecodeError):
+                embedding = None
+
+            if not _is_valid_embedding(embedding):
+                invalid_embedding_files.add(filename)
 
     # Generate embeddings outside all database connections.
     prepared_documents = []
@@ -307,8 +342,12 @@ def index_files():
 
         existing = existing_files.get(filename)
 
-        # Skip unchanged files.
-        if existing and file_hash == existing[1]:
+        # Skip unchanged files only when their stored embeddings are valid.
+        if (
+            existing
+            and file_hash == existing[1]
+            and filename not in invalid_embedding_files
+        ):
             continue
 
         if Path(filename).suffix.lower() == ".py":
@@ -317,9 +356,26 @@ def index_files():
             chunks = split_into_chunks(content)
 
         embedded_chunks = []
+        embedding_failed = False
 
         for chunk_index, chunk in enumerate(chunks):
-            embedding = embed_text(chunk)
+            try:
+                embedding = embed_text(chunk)
+            except Exception as error:
+                print(
+                    f"[File indexing warning] Embedding failed for "
+                    f"'{filename}', chunk {chunk_index}: {error}"
+                )
+                embedding_failed = True
+                break
+
+            if not _is_valid_embedding(embedding):
+                print(
+                    f"[File indexing warning] Invalid or unavailable "
+                    f"embedding for '{filename}', chunk {chunk_index}."
+                )
+                embedding_failed = True
+                break
 
             embedded_chunks.append(
                 (
@@ -328,6 +384,10 @@ def index_files():
                     json.dumps(embedding)
                 )
             )
+
+        # Do not replace the previous index with incomplete embeddings.
+        if embedding_failed:
+            continue
 
         prepared_documents.append(
             (filename, file_hash, embedded_chunks)
@@ -374,7 +434,11 @@ def index_files():
                 document_id, current_hash = current
 
                 # Another indexing operation may already have updated it.
-                if current_hash == file_hash:
+                # Invalid stored embeddings must still be replaced.
+                if (
+                    current_hash == file_hash
+                    and filename not in invalid_embedding_files
+                ):
                     continue
 
                 db.execute(
