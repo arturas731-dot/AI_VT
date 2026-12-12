@@ -1,0 +1,163 @@
+# AI VT Assistant
+
+A local Windows AI assistant built with Python, Ollama, SQLite, Faster-Whisper,
+RapidOCR and controlled Windows automation. The project is designed to use
+locally running models; it does not require paid APIs or subscriptions.
+
+## Current project status
+
+Implemented:
+
+- Local chat through Ollama (`qwen2.5-coder:7b`).
+- Persistent SQLite memories with semantic and keyword retrieval, importance
+  levels, duplicate prevention and archived previous versions.
+- Automatic memory extraction with validation and confirmation for uncertain
+  corrections.
+- File reading and semantic search for TXT, PDF, DOCX and Python files in the
+  approved `data` and `src` folders.
+- Windows system, CPU, RAM, disk, drive, battery, GPU, process and window
+  information.
+- Confirmed application, file, folder, window, mouse and keyboard operations.
+- Primary-monitor screen capture and OCR-based text-control localization.
+- English speech recognition using Faster-Whisper `small.en`.
+- Unit and Ollama integration tests.
+
+Not yet implemented:
+
+- Local text-to-speech and full two-way spoken conversation.
+- Wake-word detection and speech interruption.
+- VTuber avatar, lip synchronization and expressions.
+- GUI.
+- Game-file analysis/modding workflows.
+- Autonomous code modification and self-development.
+
+Known current limitations:
+
+- Voice recognition is configured for English and uses a fixed microphone ID
+  in `src/voice_input.py`.
+- Conversation context is held in memory during the running process; it is
+  not a persistent transcript across restarts. Long-term facts are stored in
+  SQLite separately.
+- File access/search currently scans the top-level files in the approved
+  `data` and `src` directories, not arbitrary folders throughout the PC.
+- OCR localization is the active screen-control path. The Gemma-based
+  `analyze_screen()` and `locate_control()` functions in `screen_vision.py`
+  are not currently exposed through the normal chat command loop.
+- The assistant may need to be launched from an elevated PowerShell session
+  to interact with elevated Windows applications. Do not disable UAC or
+  Windows security controls to make automation work.
+
+## Requirements
+
+- Windows 10/11.
+- Python 3.11 (the current development environment uses Python 3.11.18).
+- Conda is recommended because the current project environment is named
+  `ai_vtuber`.
+- Ollama installed and running locally.
+- Models:
+  - `qwen2.5-coder:7b` for chat and memory extraction.
+  - `nomic-embed-text` for memory and file embeddings.
+  - `gemma4:12b` is used by optional legacy screen-vision functions but is
+    not required for the currently integrated OCR control path.
+- A working microphone for voice input.
+
+The Python package versions used in the current development environment are
+pinned in `requirements.txt`. Runtime model files and the SQLite database are
+not included in source control.
+
+## First-time setup
+
+From the project directory, create the Conda environment:
+
+```powershell
+conda env create -f environment.yml
+conda activate ai_vtuber
+```
+
+For an existing `ai_vtuber` environment, update/install dependencies with:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Install and start Ollama separately, then download the required local models:
+
+```powershell
+ollama pull qwen2.5-coder:7b
+ollama pull nomic-embed-text
+```
+
+Optional legacy vision model:
+
+```powershell
+ollama pull gemma4:12b
+```
+
+Model downloads require an internet connection initially. Once downloaded,
+the model inference is performed locally by Ollama.
+
+## Run the assistant
+
+Activate the Conda environment, then run:
+
+```powershell
+.\start_assistant.ps1
+```
+
+Or run the Python module directly:
+
+```powershell
+python -m src.chat
+```
+
+The launcher uses `AI_VT_PYTHON` when set, then the active Conda environment,
+then the project's conventional `ai_vtuber` environment path, then Python on
+`PATH`. It does not silently request administrator privileges.
+
+## Commands
+
+Start the assistant and enter `/help` for the live command reference. Current
+commands include `/voice`, `/listen`, `/remember`, `/recall`, `/semantic`,
+`/memories`, `/importance`, `/history`, `/forget`, `/clear`, `/files`, `/read`,
+`/apps`, `/open`, `/openfolder`, `/openfile`, `/system`, `/cpu`, `/ram`, `/gpu`,
+`/disk`, `/battery`, `/processes`, `/topcpu` and `/exit`.
+
+## Tests
+
+Run the complete compilation, unit-test and Ollama integration-test checks:
+
+```powershell
+.\run_tests.ps1
+```
+
+The script selects the interpreter in this order: `AI_VT_PYTHON`, active
+`CONDA_PREFIX`, the conventional `miniconda3\envs\ai_vtuber` location, then
+Python on `PATH`. Activate the correct environment first when possible.
+
+Unit tests use Python's built-in `unittest` framework. Integration tests need a
+running local Ollama service and the required models.
+
+## Project layout
+
+```text
+AI_VT/
+  config/            Local SQLite database (not committed)
+  data/              User-approved documents (not committed)
+  integration_tests/ Local Ollama integration tests
+  logs/              Runtime logs (not committed)
+  models/            Local speech/vision model files (not committed)
+  src/               Assistant implementation
+  tests/             Unit tests
+  README.md
+  requirements.txt
+  environment.yml
+  run_tests.ps1
+  start_assistant.ps1
+```
+
+## Data and privacy
+
+The memory database is stored at `config/ai_memory.db`; the Faster-Whisper
+model is cached under `models/whisper`. Both are intentionally excluded from
+Git. Do not commit credentials, private documents, personal databases or
+large model files. Keep backups outside the working source tree.

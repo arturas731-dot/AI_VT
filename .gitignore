@@ -1,0 +1,41 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local configuration, credentials and generated reports
+.env
+.env.*
+!.env.example
+AI_VT_FULL_SOURCE.txt
+voice_review.txt
+*.log
+*.tmp
+
+# Local state and user data
+/config/*.db
+/config/*.db-*
+/data/*
+!/data/.gitkeep
+/logs/*
+!/logs/.gitkeep
+/models/*
+!/models/.gitkeep
+
+# Build products and temporary backups
+build/
+dist/
+*.egg-info/
+*.bak
+*.backup
+*.before_*

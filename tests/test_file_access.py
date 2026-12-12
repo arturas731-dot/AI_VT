@@ -1,0 +1,453 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import sqlite3
+from contextlib import contextmanager
+
+import src.file_access as file_access
+
+
+class FileAccessTests(unittest.TestCase):
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+
+        self.data_dir = self.root / "data"
+        self.source_dir = self.root / "src"
+        self.config_dir = self.root / "config"
+
+        self.data_dir.mkdir()
+        self.source_dir.mkdir()
+        self.config_dir.mkdir()
+
+        self.db_path = self.config_dir / "test.db"
+
+        replacements = {
+            "PROJECT_DIR": self.root,
+            "DATA_DIR": self.data_dir,
+            "SOURCE_DIR": self.source_dir,
+            "DB_PATH": self.db_path,
+            "ALLOWED_DIRECTORIES": {
+                self.data_dir.resolve(),
+                self.source_dir.resolve()
+            }
+        }
+
+        for name, value in replacements.items():
+            context = patch.object(file_access, name, value)
+            context.start()
+            self.addCleanup(context.stop)
+
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def test_read_supported_text_file(self):
+        (self.data_dir / "sample.txt").write_text(
+            "Hello from the test file",
+            encoding="utf-8"
+        )
+
+        result = file_access.read_file("data/sample.txt")
+
+        self.assertEqual(result, "Hello from the test file")
+
+    def test_reject_access_outside_approved_directories(self):
+        (self.root / "secret.txt").write_text(
+            "Private information",
+            encoding="utf-8"
+        )
+
+        result = file_access.read_file("secret.txt")
+
+        self.assertIn("Access outside approved folders", result)
+
+    def test_reject_path_traversal(self):
+        result = file_access.read_file("../outside.txt")
+
+        self.assertIn("Access outside approved folders", result)
+
+    def test_reject_unsupported_extension(self):
+        (self.data_dir / "program.exe").write_text(
+            "Test",
+            encoding="utf-8"
+        )
+
+        result = file_access.read_file("data/program.exe")
+
+        self.assertIn("file type is not supported", result)
+
+    def test_missing_file(self):
+        result = file_access.read_file("data/missing.txt")
+
+        self.assertIn("was not found", result)
+
+    def test_reject_oversized_file(self):
+        (self.data_dir / "large.txt").write_text(
+            "0123456789",
+            encoding="utf-8"
+        )
+
+        with patch.object(file_access, "MAX_FILE_SIZE", 5):
+            result = file_access.read_file("data/large.txt")
+
+        self.assertIn("maximum allowed size", result)
+
+    def test_list_supported_files(self):
+        (self.data_dir / "notes.txt").write_text("Notes")
+        (self.source_dir / "example.py").write_text("print('hello')")
+        (self.source_dir / "example_backup.py").write_text("backup")
+        (self.data_dir / "ignored.exe").write_text("ignored")
+
+        result = file_access.list_files()
+
+        self.assertEqual(
+            result,
+            [
+                str(Path("data") / "notes.txt"),
+                str(Path("src") / "example.py")
+            ]
+        )
+
+    def test_split_into_chunks(self):
+        result = file_access.split_into_chunks(
+            "abcdefghij",
+            chunk_size=6,
+            overlap=2
+        )
+
+        self.assertEqual(result, ["abcdef", "efghij"])
+
+    def test_split_empty_content(self):
+        self.assertEqual(
+            file_access.split_into_chunks("   "),
+            []
+        )
+
+    def test_split_python_code(self):
+        code = (
+            "import os\n\n"
+            "def first():\n"
+            "    return 1\n\n"
+            "class Example:\n"
+            "    pass\n"
+        )
+
+        result = file_access.split_python_code(code)
+
+        combined = "\n".join(result)
+
+        self.assertIn("def first", combined)
+        self.assertIn("class Example", combined)
+
+    def test_invalid_python_uses_fallback_chunking(self):
+        code = "def broken(:\n    pass"
+
+        result = file_access.split_python_code(code)
+
+        self.assertEqual(
+            result,
+            file_access.split_into_chunks(code)
+        )
+
+    def test_index_file(self):
+
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Sample document content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            result = file_access.index_files()
+
+        self.assertEqual(result, 1)
+
+        with file_access.connect() as db:
+            documents = db.execute(
+                "SELECT filename FROM documents"
+            ).fetchall()
+
+            chunks = db.execute(
+                "SELECT content, embedding FROM document_chunks"
+            ).fetchall()
+
+        self.assertEqual(documents, [("data/sample.txt",)])
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0][0], "Sample document content")
+        self.assertEqual(
+            json.loads(chunks[0][1]),
+            [1.0, 0.0]
+        )
+
+    def test_indexing_unchanged_file_does_not_duplicate(self):
+
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Original content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            self.assertEqual(file_access.index_files(), 1)
+            self.assertEqual(file_access.index_files(), 0)
+
+        with file_access.connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM document_chunks"
+            ).fetchone()[0]
+
+        self.assertEqual(count, 1)
+
+    def test_deleted_file_is_removed_from_index(self):
+
+        with (
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Original content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            file_access.index_files()
+
+        with patch(
+            "src.file_access.list_files",
+            return_value=[]
+        ):
+            file_access.index_files()
+
+        with file_access.connect() as db:
+            document_count = db.execute(
+                "SELECT COUNT(*) FROM documents"
+            ).fetchone()[0]
+
+            chunk_count = db.execute(
+                "SELECT COUNT(*) FROM document_chunks"
+            ).fetchone()[0]
+
+        self.assertEqual(document_count, 0)
+        self.assertEqual(chunk_count, 0)
+
+    def test_search_returns_relevant_document(self):
+
+        file_access.initialize_file_database()
+
+        with file_access.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO documents (filename, file_hash)
+                VALUES (?, ?)
+                """,
+                ("data/example.txt", "test-hash")
+            )
+
+            db.execute(
+                """
+                INSERT INTO document_chunks
+                    (document_id, chunk_index, content, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    0,
+                    "The test document contains useful information",
+                    json.dumps([1.0, 0.0])
+                )
+            )
+
+        with (
+            patch(
+                "src.file_access.index_files"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            result = file_access.search_files(
+                "test document",
+                top_k=3
+            )
+
+        self.assertIn("data/example.txt", result)
+        self.assertIn("useful information", result)
+
+    def test_search_falls_back_to_keywords_when_embedding_fails(self):
+
+        file_access.initialize_file_database()
+
+        with file_access.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO documents (filename, file_hash)
+                VALUES (?, ?)
+                """,
+                ("data/fallback.txt", "fallback-test-hash")
+            )
+
+            db.execute(
+                """
+                INSERT INTO document_chunks
+                    (document_id, chunk_index, content, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    0,
+                    "The test document contains useful information",
+                    json.dumps([1.0, 0.0])
+                )
+            )
+
+        with (
+            patch("src.file_access.index_files"),
+            patch(
+                "src.file_access.embed_text",
+                return_value=None
+            )
+        ):
+            result = file_access.search_files(
+                "test document",
+                top_k=3
+            )
+
+        self.assertIn("data/fallback.txt", result)
+        self.assertIn("useful information", result)
+
+    def test_embeddings_generated_outside_database_connection(self):
+
+        file_access.initialize_file_database()
+
+        active_connections = 0
+
+        @contextmanager
+        def tracked_connect():
+            nonlocal active_connections
+
+            db = sqlite3.connect(file_access.DB_PATH)
+            active_connections += 1
+
+            try:
+                yield db
+                db.commit()
+
+            except BaseException:
+                db.rollback()
+                raise
+
+            finally:
+                active_connections -= 1
+                db.close()
+
+        def mock_embedding(content):
+            self.assertEqual(
+                active_connections,
+                0,
+                "Embedding generation occurred while SQLite was open."
+            )
+            return [1.0, 0.0]
+
+        with (
+            patch("src.file_access.initialize_file_database"),
+            patch(
+                "src.file_access.connect",
+                side_effect=tracked_connect
+            ),
+            patch(
+                "src.file_access.list_files",
+                return_value=["data/sample.txt"]
+            ),
+            patch(
+                "src.file_access.read_file",
+                return_value="Test document content"
+            ),
+            patch(
+                "src.file_access.embed_text",
+                side_effect=mock_embedding
+            )
+        ):
+            result = file_access.index_files()
+
+        self.assertEqual(result, 1)
+        self.assertEqual(active_connections, 0)
+
+    def test_cosine_similarity(self):
+        self.assertAlmostEqual(
+            file_access.cosine_similarity(
+                [1.0, 0.0],
+                [1.0, 0.0]
+            ),
+            1.0
+        )
+
+        self.assertAlmostEqual(
+            file_access.cosine_similarity(
+                [1.0, 0.0],
+                [0.0, 1.0]
+            ),
+            0.0
+        )
+
+    def test_cosine_similarity_invalid_vectors(self):
+        self.assertEqual(
+            file_access.cosine_similarity([1.0], [1.0, 0.0]),
+            0.0
+        )
+
+        self.assertEqual(
+            file_access.cosine_similarity([0.0, 0.0], [1.0, 0.0]),
+            0.0
+        )
+
+        # Missing embeddings must not crash document search.
+        self.assertEqual(
+            file_access.cosine_similarity(None, [1.0, 0.0]),
+            0.0
+        )
+
+        self.assertEqual(
+            file_access.cosine_similarity([1.0, 0.0], None),
+            0.0
+        )
+
+        self.assertEqual(
+            file_access.cosine_similarity(
+                [1.0, float("nan")],
+                [1.0, 0.0]
+            ),
+            0.0
+        )
+
+        self.assertEqual(
+            file_access.cosine_similarity(
+                [1.0, 0.0],
+                [1.0, float("inf")]
+            ),
+            0.0
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
