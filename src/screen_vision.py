@@ -21,11 +21,12 @@ pyautogui.FAILSAFE = True
 
 
 def capture_primary_screen():
-    """Capture the primary monitor only."""
+    """Capture the primary monitor only and release rejected screenshots."""
+
+    screenshot = None
 
     try:
         screenshot = pyautogui.screenshot()
-
         expected_size = pyautogui.size()
 
         if screenshot.size != expected_size:
@@ -37,9 +38,14 @@ def capture_primary_screen():
         return screenshot
 
     except Exception as error:
+        if screenshot is not None:
+            try:
+                screenshot.close()
+            except Exception as close_error:
+                print(f"[Screenshot cleanup warning] {close_error}")
+
         print(f"[Screen capture error] {error}")
         return None
-
 
 def analyze_screen(question):
     """
