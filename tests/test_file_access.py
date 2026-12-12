@@ -111,6 +111,48 @@ class FileAccessTests(unittest.TestCase):
             ]
         )
 
+    def test_list_supported_files_in_subdirectories(self):
+        nested_data = self.data_dir / "nested"
+        nested_source = self.source_dir / "modules"
+
+        nested_data.mkdir()
+        nested_source.mkdir()
+
+        (nested_data / "notes.txt").write_text(
+            "Nested notes",
+            encoding="utf-8"
+        )
+        (nested_source / "helper.py").write_text(
+            "def helper(): pass",
+            encoding="utf-8"
+        )
+        (nested_data / "ignored.exe").write_text(
+            "Ignored",
+            encoding="utf-8"
+        )
+
+        result = file_access.list_files()
+
+        expected = [
+            str(Path("data") / "nested" / "notes.txt"),
+            str(Path("src") / "modules" / "helper.py")
+        ]
+
+        self.assertEqual(result, sorted(expected))
+
+    def test_read_supported_file_in_subdirectory(self):
+        nested_dir = self.data_dir / "nested"
+        nested_dir.mkdir()
+
+        (nested_dir / "notes.txt").write_text(
+            "Nested file content",
+            encoding="utf-8"
+        )
+
+        result = file_access.read_file("data/nested/notes.txt")
+
+        self.assertEqual(result, "Nested file content")
+
     def test_split_into_chunks(self):
         result = file_access.split_into_chunks(
             "abcdefghij",

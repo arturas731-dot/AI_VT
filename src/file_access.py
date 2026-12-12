@@ -150,24 +150,35 @@ def read_file(filename):
 
 
 def list_files():
-    """List supported files in approved project folders."""
+    """Recursively list supported files in approved project folders."""
 
     files = []
 
     for directory in ALLOWED_DIRECTORIES:
         directory.mkdir(parents=True, exist_ok=True)
+        resolved_directory = directory.resolve()
 
-        for file_path in directory.iterdir():
-            if (
-                file_path.is_file()
-                and file_path.suffix.lower() in ALLOWED_EXTENSIONS
-            ):
-                files.append(
-                    str(file_path.relative_to(PROJECT_DIR))
-                )
+        for file_path in directory.rglob("*"):
+            if not file_path.is_file():
+                continue
+
+            if file_path.suffix.lower() not in ALLOWED_EXTENSIONS:
+                continue
+
+            try:
+                resolved_file = file_path.resolve()
+            except (OSError, RuntimeError):
+                continue
+
+            # Do not include symbolic links pointing outside approved folders.
+            if not resolved_file.is_relative_to(resolved_directory):
+                continue
+
+            files.append(
+                str(file_path.relative_to(PROJECT_DIR))
+            )
 
     return sorted(files)
-
 
 def split_into_chunks(content, chunk_size=500, overlap=80):
     """Split document text into overlapping chunks."""

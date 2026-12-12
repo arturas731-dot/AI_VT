@@ -38,8 +38,9 @@ Known current limitations:
 - Conversation context is held in memory during the running process; it is
   not a persistent transcript across restarts. Long-term facts are stored in
   SQLite separately.
-- File access/search currently scans the top-level files in the approved
-  `data` and `src` directories, not arbitrary folders throughout the PC.
+- File access/search recursively scans supported files in the approved
+  `data` and `src` directories and their subdirectories. It does not scan
+  arbitrary folders throughout the PC.
 - OCR localization is the active screen-control path. The Gemma-based
   `analyze_screen()` and `locate_control()` functions in `screen_vision.py`
   are not currently exposed through the normal chat command loop.
