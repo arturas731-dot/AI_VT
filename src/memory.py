@@ -223,6 +223,9 @@ def memory_time_context(text):
 def remember(content, category="general", importance=DEFAULT_IMPORTANCE):
     """Save a memory while preventing exact and semantic duplicates."""
 
+    if not isinstance(content, str):
+        return False
+
     content = content.strip()
     category = category.strip() if isinstance(category, str) else "general"
     importance = normalize_importance(importance)
@@ -332,6 +335,9 @@ def update_memory(
     new_importance=None
 ):
     """Update a memory while preserving its previous version and embedding."""
+
+    if not isinstance(new_content, str):
+        return False
 
     new_content = new_content.strip()
 

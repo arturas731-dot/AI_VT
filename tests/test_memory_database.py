@@ -658,5 +658,40 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         self.assertEqual(results, [])
 
+    def test_remember_rejects_non_string_content(self):
+
+        for content in (None, 123, [], {}):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    memory.remember(content, "test")
+                )
+
+        self.assertEqual(memory.all_memories(), [])
+
+    def test_update_memory_rejects_non_string_content(self):
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[1.0, 0.0]
+        ):
+            self.assertTrue(
+                memory.remember("Original memory", "test")
+            )
+
+        memory_id = memory.all_memories()[0][0]
+
+        for content in (None, 123, [], {}):
+            with self.subTest(content=content):
+                self.assertFalse(
+                    memory.update_memory(memory_id, content)
+                )
+
+        self.assertEqual(
+            memory.all_memories()[0][2],
+            "Original memory"
+        )
+
+        self.assertEqual(memory.memory_history(memory_id), [])
+
 if __name__ == "__main__":
     unittest.main()
