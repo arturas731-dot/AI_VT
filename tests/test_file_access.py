@@ -5,8 +5,15 @@ from pathlib import Path
 from unittest.mock import patch
 import sqlite3
 from contextlib import contextmanager
-
 import src.file_access as file_access
+
+VALID_EMBEDDING = [1.0] + [0.0] * (
+    file_access.EMBEDDING_DIMENSIONS - 1
+)
+
+ORTHOGONAL_EMBEDDING = [0.0, 1.0] + [0.0] * (
+    file_access.EMBEDDING_DIMENSIONS - 2
+)
 
 
 class FileAccessTests(unittest.TestCase):
@@ -226,7 +233,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             result = file_access.index_files()
@@ -247,7 +254,7 @@ class FileAccessTests(unittest.TestCase):
         self.assertEqual(chunks[0][0], "Sample document content")
         self.assertEqual(
             json.loads(chunks[0][1]),
-            [1.0, 0.0]
+            VALID_EMBEDDING
         )
 
     def test_indexing_unchanged_file_does_not_duplicate(self):
@@ -263,7 +270,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=[1.0] * file_access.EMBEDDING_DIMENSIONS
             )
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -290,7 +297,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -321,7 +328,7 @@ class FileAccessTests(unittest.TestCase):
 
         self.assertEqual(
             chunks,
-            [("Original content", json.dumps([1.0, 0.0]))]
+            [("Original content", json.dumps(VALID_EMBEDDING))]
         )
 
         mock_print.assert_called()
@@ -339,7 +346,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[0.0, 1.0]
+                return_value=ORTHOGONAL_EMBEDDING
             )
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -351,7 +358,7 @@ class FileAccessTests(unittest.TestCase):
 
         self.assertEqual(
             chunks,
-            [("Updated content", json.dumps([0.0, 1.0]))]
+            [("Updated content", json.dumps(ORTHOGONAL_EMBEDDING))]
         )
 
     def test_existing_invalid_embedding_is_regenerated(self):
@@ -370,7 +377,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -394,7 +401,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[0.0, 1.0]
+                return_value=ORTHOGONAL_EMBEDDING
             ) as mock_embedding
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -408,7 +415,7 @@ class FileAccessTests(unittest.TestCase):
 
         self.assertEqual(
             chunks,
-            [(content, json.dumps([0.0, 1.0]))]
+            [(content, json.dumps(ORTHOGONAL_EMBEDDING))]
         )
 
     def test_unreadable_file_preserves_index_and_reports_warning(self):
@@ -424,7 +431,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -471,7 +478,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             file_access.index_files()
@@ -507,7 +514,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             self.assertEqual(file_access.index_files(), 1)
@@ -572,7 +579,7 @@ class FileAccessTests(unittest.TestCase):
                     cursor.lastrowid,
                     0,
                     "The test document contains useful information",
-                    json.dumps([1.0, 0.0])
+                    json.dumps(VALID_EMBEDDING)
                 )
             )
 
@@ -582,7 +589,7 @@ class FileAccessTests(unittest.TestCase):
             ),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             result = file_access.search_files(
@@ -633,7 +640,7 @@ class FileAccessTests(unittest.TestCase):
                         cursor.lastrowid,
                         0,
                         "Test document content",
-                        json.dumps([1.0, 0.0])
+                        json.dumps(VALID_EMBEDDING)
                     )
                 )
 
@@ -641,7 +648,7 @@ class FileAccessTests(unittest.TestCase):
             patch("src.file_access.index_files"),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             result = file_access.search_files("test", top_k=2)
@@ -674,7 +681,7 @@ class FileAccessTests(unittest.TestCase):
                     cursor.lastrowid,
                     0,
                     "The test document contains useful information",
-                    json.dumps([1.0, 0.0])
+                    json.dumps(VALID_EMBEDDING)
                 )
             )
 
@@ -716,7 +723,7 @@ class FileAccessTests(unittest.TestCase):
                     cursor.lastrowid,
                     0,
                     "The test document contains useful information",
-                    json.dumps([0.0, 1.0])
+                    json.dumps(ORTHOGONAL_EMBEDDING)
                 )
             )
 
@@ -724,7 +731,7 @@ class FileAccessTests(unittest.TestCase):
             patch("src.file_access.index_files"),
             patch(
                 "src.file_access.embed_text",
-                return_value=[1.0, 0.0]
+                return_value=VALID_EMBEDDING
             )
         ):
             result = file_access.search_files(
@@ -766,7 +773,7 @@ class FileAccessTests(unittest.TestCase):
                 0,
                 "Embedding generation occurred while SQLite was open."
             )
-            return [1.0, 0.0]
+            return VALID_EMBEDDING
 
         with (
             patch("src.file_access.initialize_file_database"),
@@ -847,6 +854,15 @@ class FileAccessTests(unittest.TestCase):
             0.0
         )
 
+    def test_file_index_rejects_wrong_embedding_dimensions(self):
+
+        self.assertFalse(
+            file_access._is_valid_embedding([1.0, 0.0])
+        )
+
+        self.assertTrue(
+            file_access._is_valid_embedding([1.0] * 768)
+        )
 
 if __name__ == "__main__":
     unittest.main()

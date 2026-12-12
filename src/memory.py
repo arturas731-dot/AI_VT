@@ -13,6 +13,15 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DB_PATH = os.path.join(BASE_DIR, "config", "ai_memory.db")
 EMBEDDING_MODEL = "nomic-embed-text"
+EMBEDDING_DIMENSIONS = 768
+
+def _is_valid_embedding(embedding):
+    """Validate an embedding against the configured model dimensions."""
+
+    return (
+        is_valid_vector(embedding)
+        and len(embedding) == EMBEDDING_DIMENSIONS
+    )
 
 # Minimum similarity required for a semantic match.
 MIN_SIMILARITY = 0.41
@@ -138,7 +147,14 @@ def embed_text(text):
             prompt=text
         )
 
-        return response["embedding"]
+        embedding = response["embedding"]
+
+        if not _is_valid_embedding(embedding):
+            raise ValueError(
+                f"Expected a valid {EMBEDDING_DIMENSIONS}-dimensional embedding."
+            )
+
+        return embedding
 
     except Exception as e:
         print(f"[Embedding error] {e}")
@@ -148,7 +164,7 @@ def _is_valid_embedding_json(embedding_json):
     """Check whether stored JSON contains a valid embedding vector."""
 
     try:
-        return is_valid_vector(json.loads(embedding_json))
+        return _is_valid_embedding(json.loads(embedding_json))
     except (TypeError, ValueError):
         return False
 
@@ -261,7 +277,7 @@ def remember(content, category="general", importance=DEFAULT_IMPORTANCE):
     # Generate the new memory's embedding locally through Ollama.
     embedding = embed_text(content)
 
-    if not is_valid_vector(embedding):
+    if not _is_valid_embedding(embedding):
         embedding = None
 
     if embedding is not None:
@@ -381,7 +397,7 @@ def update_memory(
 
         old_embedding = (
             json.dumps(old_vector)
-            if is_valid_vector(old_vector)
+            if _is_valid_embedding(old_vector)
             else None
         )
 
@@ -389,7 +405,7 @@ def update_memory(
 
     embedding_json = (
         json.dumps(embedding)
-        if is_valid_vector(embedding)
+        if _is_valid_embedding(embedding)
         else None
     )
 
@@ -476,7 +492,7 @@ def set_memory_importance(memory_id, importance):
 
         embedding = (
             json.dumps(vector)
-            if is_valid_vector(vector)
+            if _is_valid_embedding(vector)
             else None
         )
 
@@ -611,7 +627,7 @@ def backfill_embeddings():
 
         embedding = embed_text(content)
 
-        if not is_valid_vector(embedding):
+        if not _is_valid_embedding(embedding):
             continue
 
         with connect() as db:
@@ -636,7 +652,7 @@ def backfill_embeddings():
 
         embedding = embed_text(content)
 
-        if not is_valid_vector(embedding):
+        if not _is_valid_embedding(embedding):
             continue
 
         with connect() as db:
@@ -719,7 +735,7 @@ def semantic_recall(
     expanded_search = expand_search_query(search)
     query_embedding = embed_text(expanded_search)
 
-    if not is_valid_vector(query_embedding):
+    if not _is_valid_embedding(query_embedding):
         return []
 
     with connect() as db:
@@ -737,7 +753,7 @@ def semantic_recall(
         try:
             stored_embedding = json.loads(embedding_json)
 
-            if not is_valid_vector(stored_embedding):
+            if not _is_valid_embedding(stored_embedding):
                 continue
 
             similarity = cosine_similarity(
@@ -816,7 +832,7 @@ def historical_semantic_recall(
 
     query_embedding = embed_text(search)
 
-    if not is_valid_vector(query_embedding):
+    if not _is_valid_embedding(query_embedding):
         return []
 
     with connect() as db:
@@ -846,7 +862,7 @@ def historical_semantic_recall(
         except (json.JSONDecodeError, TypeError):
             continue
 
-        if not is_valid_vector(embedding):
+        if not _is_valid_embedding(embedding):
             continue
 
         similarity = cosine_similarity(

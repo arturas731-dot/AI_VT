@@ -8,9 +8,9 @@ import ast
 import re
 from contextlib import contextmanager
 try:
-    from .memory import DB_PATH, embed_text
+    from .memory import DB_PATH, embed_text, EMBEDDING_DIMENSIONS
 except ImportError:
-    from memory import DB_PATH, embed_text
+    from memory import DB_PATH, embed_text, EMBEDDING_DIMENSIONS
 try:
     from .vector_utils import cosine_similarity, is_valid_vector
 except ImportError:
@@ -264,9 +264,12 @@ def split_python_code(content):
     return chunks
 
 def _is_valid_embedding(embedding):
-    """Check that an embedding is a valid numeric vector."""
+    """Validate embedding values and expected model dimensions."""
 
-    return is_valid_vector(embedding)
+    return (
+        is_valid_vector(embedding)
+        and len(embedding) == EMBEDDING_DIMENSIONS
+    )
 
 def index_files():
     """Index new or modified text files without holding SQLite during embedding generation."""
@@ -526,10 +529,8 @@ def search_files(query, top_k=5):
             embedding = None
 
         embeddings_available = (
-            isinstance(query_embedding, (list, tuple))
-            and isinstance(embedding, (list, tuple))
-            and len(query_embedding) > 0
-            and len(query_embedding) == len(embedding)
+            _is_valid_embedding(query_embedding)
+            and _is_valid_embedding(embedding)
         )
 
         # Calculate keyword relevance for every document.

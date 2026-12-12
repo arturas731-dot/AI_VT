@@ -2,9 +2,24 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
-
+import json
 import src.memory as memory
 
+VALID_EMBEDDING = [1.0] + [0.0] * (
+    memory.EMBEDDING_DIMENSIONS - 1
+)
+
+ORTHOGONAL_EMBEDDING = [0.0, 1.0] + [0.0] * (
+    memory.EMBEDDING_DIMENSIONS - 2
+)
+
+COMBINED_EMBEDDING = [1.0, 1.0] + [0.0] * (
+    memory.EMBEDDING_DIMENSIONS - 2
+)
+
+SCALED_EMBEDDING = [2.0, 1.0] + [0.0] * (
+    memory.EMBEDDING_DIMENSIONS - 2
+)
 
 class MemoryDatabaseTests(unittest.TestCase):
 
@@ -12,7 +27,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             self.assertTrue(
                 memory.remember("Test importance memory", "test")
@@ -29,7 +44,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[0.0, 1.0]
+            return_value=ORTHOGONAL_EMBEDDING
         ) as mock_embedding:
             self.assertTrue(
                 memory.set_memory_importance(memory_id, "high")
@@ -52,8 +67,8 @@ class MemoryDatabaseTests(unittest.TestCase):
                 (memory_id,)
             ).fetchone()
 
-        self.assertEqual(current, ("high", "[0.0, 1.0]"))
-        self.assertEqual(historical, ("normal", "[0.0, 1.0]"))
+        self.assertEqual(current, ("high", json.dumps(ORTHOGONAL_EMBEDDING)))
+        self.assertEqual(historical, ("normal", json.dumps(ORTHOGONAL_EMBEDDING)))
 
     def test_backfill_retries_after_embedding_failure(self):
 
@@ -113,8 +128,8 @@ class MemoryDatabaseTests(unittest.TestCase):
         with patch(
             "src.memory.embed_text",
             side_effect=[
-                [1.0, 0.0],
-                [0.0, 1.0]
+                VALID_EMBEDDING,
+                ORTHOGONAL_EMBEDDING
             ]
         ):
             self.assertEqual(memory.backfill_embeddings(), 2)
@@ -130,8 +145,8 @@ class MemoryDatabaseTests(unittest.TestCase):
                 (memory_id,)
             ).fetchone()[0]
 
-        self.assertEqual(current_embedding, "[1.0, 0.0]")
-        self.assertEqual(historical_embedding, "[0.0, 1.0]")
+        self.assertEqual(current_embedding, json.dumps(VALID_EMBEDDING))
+        self.assertEqual(historical_embedding, json.dumps(ORTHOGONAL_EMBEDDING))
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -157,7 +172,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
 
             self.assertTrue(
@@ -180,7 +195,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
 
             memory.remember(
@@ -208,7 +223,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
 
             memory.remember(
@@ -243,7 +258,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
 
             memory.remember("Original test memory", "test")
@@ -264,7 +279,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
 
             memory.remember(
@@ -305,7 +320,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             memory.remember("Original memory", "test")
 
@@ -318,7 +333,7 @@ class MemoryDatabaseTests(unittest.TestCase):
                     ("Concurrent update", memory_id)
                 )
 
-            return [0.0, 1.0]
+            return ORTHOGONAL_EMBEDDING
 
         with patch(
             "src.memory.embed_text",
@@ -340,7 +355,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             memory.remember("User owns BMW 530d E61", "vehicles")
             memory.remember("User owns BMW 530d G31", "vehicles")
@@ -351,7 +366,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             memory.remember(
                 "I previously owned a BMW",
@@ -395,7 +410,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             self.assertTrue(
                 memory.remember("Original memory", "test")
@@ -428,7 +443,7 @@ class MemoryDatabaseTests(unittest.TestCase):
         self.assertIsNone(current_embedding)
         self.assertEqual(
             historical_embedding,
-            "[1.0, 0.0]"
+            json.dumps(VALID_EMBEDDING)
         )
 
     def test_backfill_repairs_missing_and_invalid_embeddings(self):
@@ -468,10 +483,10 @@ class MemoryDatabaseTests(unittest.TestCase):
                 )
 
         generated_embeddings = [
-            [1.0, 0.0],
-            [0.0, 1.0],
-            [1.0, 1.0],
-            [2.0, 1.0]
+            VALID_EMBEDDING,
+            ORTHOGONAL_EMBEDDING,
+            COMBINED_EMBEDDING,
+            SCALED_EMBEDDING
         ]
 
         with patch(
@@ -495,16 +510,16 @@ class MemoryDatabaseTests(unittest.TestCase):
         self.assertEqual(
             current,
             [
-                ("Current missing", "[1.0, 0.0]"),
-                ("Current invalid", "[0.0, 1.0]")
+                ("Current missing", json.dumps(VALID_EMBEDDING)),
+                ("Current invalid", json.dumps(ORTHOGONAL_EMBEDDING))
             ]
         )
 
         self.assertEqual(
             historical,
             [
-                ("Historical memory 0", "[1.0, 1.0]"),
-                ("Historical memory 1", "[2.0, 1.0]")
+                ("Historical memory 0", json.dumps(COMBINED_EMBEDDING)),
+                ("Historical memory 1", json.dumps(SCALED_EMBEDDING))
             ]
         )
 
@@ -577,7 +592,8 @@ class MemoryDatabaseTests(unittest.TestCase):
                 [float("nan"), 0.0],
                 [float("inf"), 0.0],
                 [True, 0.0],
-                ["invalid", 0.0]
+                ["invalid", 0.0],
+                [1.0, 0.0]
             ):
                 with self.subTest(
                     function=recall_function.__name__,
@@ -610,7 +626,10 @@ class MemoryDatabaseTests(unittest.TestCase):
             )
 
         with (
-            patch("src.memory.embed_text", return_value=[1.0, 0.0]),
+            patch(
+                "src.memory.embed_text",
+                return_value=VALID_EMBEDDING
+            ),
         ):
             results = memory.semantic_recall(
                 "test",
@@ -649,7 +668,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             results = memory.historical_semantic_recall(
                 "test",
@@ -672,7 +691,7 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         with patch(
             "src.memory.embed_text",
-            return_value=[1.0, 0.0]
+            return_value=VALID_EMBEDDING
         ):
             self.assertTrue(
                 memory.remember("Original memory", "test")
@@ -692,6 +711,68 @@ class MemoryDatabaseTests(unittest.TestCase):
         )
 
         self.assertEqual(memory.memory_history(memory_id), [])
+
+    def test_embed_text_rejects_wrong_dimensions(self):
+
+        with patch(
+            "src.memory.ollama.embeddings",
+            return_value={"embedding": [1.0, 0.0]}
+        ):
+            result = memory.embed_text("Test embedding")
+
+        self.assertIsNone(result)
+
+    def test_stored_embedding_rejects_wrong_dimensions(self):
+
+        self.assertFalse(
+            memory._is_valid_embedding_json(
+                json.dumps([1.0, 0.0])
+            )
+        )
+
+        self.assertTrue(
+            memory._is_valid_embedding_json(
+                json.dumps([1.0] * 768)
+            )
+        )
+
+    def test_backfill_repairs_wrong_dimension_embedding(self):
+
+        with memory.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO memories
+                    (category, content, embedding, importance)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    "test",
+                    "Wrong dimension memory",
+                    json.dumps([1.0, 0.0]),
+                    "normal"
+                )
+            )
+
+            memory_id = cursor.lastrowid
+
+        valid_embedding = [0.5] * 768
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=valid_embedding
+        ) as mock_embedding:
+            result = memory.backfill_embeddings()
+
+        self.assertEqual(result, 1)
+        mock_embedding.assert_called_once_with("Wrong dimension memory")
+
+        with memory.connect() as db:
+            stored = db.execute(
+                "SELECT embedding FROM memories WHERE id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+        self.assertEqual(len(json.loads(stored)), 768)
 
 if __name__ == "__main__":
     unittest.main()
