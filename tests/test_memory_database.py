@@ -8,6 +8,131 @@ import src.memory as memory
 
 class MemoryDatabaseTests(unittest.TestCase):
 
+    def test_set_importance_repairs_invalid_embedding(self):
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[1.0, 0.0]
+        ):
+            self.assertTrue(
+                memory.remember("Test importance memory", "test")
+            )
+
+        memory_id = memory.all_memories()[0][0]
+
+        # Simulate previously corrupted embedding data.
+        with memory.connect() as db:
+            db.execute(
+                "UPDATE memories SET embedding = ? WHERE id = ?",
+                ("invalid-json", memory_id)
+            )
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[0.0, 1.0]
+        ) as mock_embedding:
+            self.assertTrue(
+                memory.set_memory_importance(memory_id, "high")
+            )
+
+        mock_embedding.assert_called_once_with("Test importance memory")
+
+        with memory.connect() as db:
+            current = db.execute(
+                "SELECT importance, embedding FROM memories WHERE id = ?",
+                (memory_id,)
+            ).fetchone()
+
+            historical = db.execute(
+                """
+                SELECT importance, embedding
+                FROM memory_history
+                WHERE memory_id = ?
+                """,
+                (memory_id,)
+            ).fetchone()
+
+        self.assertEqual(current, ("high", "[0.0, 1.0]"))
+        self.assertEqual(historical, ("normal", "[0.0, 1.0]"))
+
+    def test_backfill_retries_after_embedding_failure(self):
+
+        with memory.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO memories
+                    (category, content, embedding, importance)
+                VALUES (?, ?, ?, ?)
+                """,
+                ("test", "Retry current memory", None, "normal")
+            )
+
+            memory_id = cursor.lastrowid
+
+            db.execute(
+                """
+                INSERT INTO memory_history
+                    (memory_id, category, content, importance, embedding)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    memory_id,
+                    "test",
+                    "Retry historical memory",
+                    "normal",
+                    "null"
+                )
+            )
+
+        # First attempt: embedding generation is unavailable.
+        with patch(
+            "src.memory.embed_text",
+            return_value=None
+        ) as mock_embedding:
+            result = memory.backfill_embeddings()
+
+        self.assertEqual(result, 0)
+        self.assertEqual(mock_embedding.call_count, 2)
+
+        # Both records must remain available for another attempt.
+        with memory.connect() as db:
+            current_embedding = db.execute(
+                "SELECT embedding FROM memories WHERE id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+            historical_embedding = db.execute(
+                "SELECT embedding FROM memory_history WHERE memory_id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+        self.assertIsNone(current_embedding)
+        self.assertEqual(historical_embedding, "null")
+
+        # Second attempt: embeddings become available.
+        with patch(
+            "src.memory.embed_text",
+            side_effect=[
+                [1.0, 0.0],
+                [0.0, 1.0]
+            ]
+        ):
+            self.assertEqual(memory.backfill_embeddings(), 2)
+
+        with memory.connect() as db:
+            current_embedding = db.execute(
+                "SELECT embedding FROM memories WHERE id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+            historical_embedding = db.execute(
+                "SELECT embedding FROM memory_history WHERE memory_id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+        self.assertEqual(current_embedding, "[1.0, 0.0]")
+        self.assertEqual(historical_embedding, "[0.0, 1.0]")
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(
@@ -249,6 +374,139 @@ class MemoryDatabaseTests(unittest.TestCase):
 
         self.assertEqual(result, "ok")
 
+    def test_remember_stores_null_for_invalid_embedding(self):
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[float("nan"), 0.0]
+        ):
+            self.assertTrue(
+                memory.remember("Test invalid embedding", "test")
+            )
+
+        with memory.connect() as db:
+            result = db.execute(
+                "SELECT embedding FROM memories"
+            ).fetchone()
+
+        self.assertIsNone(result[0])
+
+    def test_update_memory_stores_null_for_invalid_embedding(self):
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[1.0, 0.0]
+        ):
+            self.assertTrue(
+                memory.remember("Original memory", "test")
+            )
+
+        memory_id = memory.all_memories()[0][0]
+
+        with patch(
+            "src.memory.embed_text",
+            return_value=[float("inf"), 0.0]
+        ):
+            self.assertTrue(
+                memory.update_memory(
+                    memory_id,
+                    "Updated memory"
+                )
+            )
+
+        with memory.connect() as db:
+            current_embedding = db.execute(
+                "SELECT embedding FROM memories WHERE id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+            historical_embedding = db.execute(
+                "SELECT embedding FROM memory_history WHERE memory_id = ?",
+                (memory_id,)
+            ).fetchone()[0]
+
+        self.assertIsNone(current_embedding)
+        self.assertEqual(
+            historical_embedding,
+            "[1.0, 0.0]"
+        )
+
+    def test_backfill_repairs_missing_and_invalid_embeddings(self):
+
+        with memory.connect() as db:
+            memory_ids = []
+
+            for content, embedding in [
+                ("Current missing", None),
+                ("Current invalid", "not-json")
+            ]:
+                cursor = db.execute(
+                    """
+                    INSERT INTO memories
+                        (category, content, embedding, importance)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    ("test", content, embedding, "normal")
+                )
+
+                memory_ids.append(cursor.lastrowid)
+
+            for index, embedding in enumerate([None, "null"]):
+                db.execute(
+                    """
+                    INSERT INTO memory_history
+                        (memory_id, category, content, importance, embedding)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        memory_ids[index],
+                        "test",
+                        f"Historical memory {index}",
+                        "normal",
+                        embedding
+                    )
+                )
+
+        generated_embeddings = [
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 1.0],
+            [2.0, 1.0]
+        ]
+
+        with patch(
+            "src.memory.embed_text",
+            side_effect=generated_embeddings
+        ) as mock_embedding:
+            result = memory.backfill_embeddings()
+
+        self.assertEqual(result, 4)
+        self.assertEqual(mock_embedding.call_count, 4)
+
+        with memory.connect() as db:
+            current = db.execute(
+                "SELECT content, embedding FROM memories ORDER BY id"
+            ).fetchall()
+
+            historical = db.execute(
+                "SELECT content, embedding FROM memory_history ORDER BY id"
+            ).fetchall()
+
+        self.assertEqual(
+            current,
+            [
+                ("Current missing", "[1.0, 0.0]"),
+                ("Current invalid", "[0.0, 1.0]")
+            ]
+        )
+
+        self.assertEqual(
+            historical,
+            [
+                ("Historical memory 0", "[1.0, 1.0]"),
+                ("Historical memory 1", "[2.0, 1.0]")
+            ]
+        )
 
 if __name__ == "__main__":
     unittest.main()

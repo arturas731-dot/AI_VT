@@ -5,9 +5,9 @@ import ollama
 import re
 from contextlib import contextmanager
 try:
-    from .vector_utils import cosine_similarity
+    from .vector_utils import cosine_similarity, is_valid_vector
 except ImportError:
-    from vector_utils import cosine_similarity
+    from vector_utils import cosine_similarity, is_valid_vector
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -144,7 +144,13 @@ def embed_text(text):
         print(f"[Embedding error] {e}")
         return None
 
+def _is_valid_embedding_json(embedding_json):
+    """Check whether stored JSON contains a valid embedding vector."""
 
+    try:
+        return is_valid_vector(json.loads(embedding_json))
+    except (TypeError, ValueError):
+        return False
 
 def extract_identifiers(text):
     """Extract numbers and model-like identifiers that must match."""
@@ -218,6 +224,9 @@ def remember(content, category="general", importance=DEFAULT_IMPORTANCE):
 
     # Generate the new memory's embedding locally through Ollama.
     embedding = embed_text(content)
+
+    if not is_valid_vector(embedding):
+        embedding = None
 
     if embedding is not None:
 
@@ -328,12 +337,12 @@ def update_memory(
         return False
 
     # Generate embeddings while no database connection is open.
-    if old_embedding is None:
+    if not _is_valid_embedding_json(old_embedding):
         old_vector = embed_text(old_content)
 
         old_embedding = (
             json.dumps(old_vector)
-            if old_vector is not None
+            if is_valid_vector(old_vector)
             else None
         )
 
@@ -341,7 +350,7 @@ def update_memory(
 
     embedding_json = (
         json.dumps(embedding)
-        if embedding is not None
+        if is_valid_vector(embedding)
         else None
     )
 
@@ -423,12 +432,12 @@ def set_memory_importance(memory_id, importance):
         return False
 
     # Generate a missing embedding outside the database connection.
-    if embedding is None:
+    if not _is_valid_embedding_json(embedding):
         vector = embed_text(content)
 
         embedding = (
             json.dumps(vector)
-            if vector is not None
+            if is_valid_vector(vector)
             else None
         )
 
@@ -522,24 +531,28 @@ def memory_history(memory_id):
 
 
 def backfill_embeddings():
-    """Generate missing embeddings for current and historical memories."""
+    """Generate missing or invalid embeddings for all memories."""
 
     with connect() as db:
-        missing_current = db.execute(
-            """
-            SELECT id, content
-            FROM memories
-            WHERE embedding IS NULL
-            """
+        current_rows = db.execute(
+            "SELECT id, content, embedding FROM memories"
         ).fetchall()
 
-        missing_history = db.execute(
-            """
-            SELECT id, content
-            FROM memory_history
-            WHERE embedding IS NULL
-            """
+        history_rows = db.execute(
+            "SELECT id, content, embedding FROM memory_history"
         ).fetchall()
+
+    missing_current = [
+        (memory_id, content, embedding)
+        for memory_id, content, embedding in current_rows
+        if not _is_valid_embedding_json(embedding)
+    ]
+
+    missing_history = [
+        (history_id, content, embedding)
+        for history_id, content, embedding in history_rows
+        if not _is_valid_embedding_json(embedding)
+    ]
 
     total_missing = len(missing_current) + len(missing_history)
 
@@ -555,47 +568,56 @@ def backfill_embeddings():
     updated = 0
 
     # Process current memories.
-    for memory_id, content in missing_current:
+    for memory_id, content, old_embedding in missing_current:
 
         embedding = embed_text(content)
 
-        if embedding is None:
+        if not is_valid_vector(embedding):
             continue
 
         with connect() as db:
-            db.execute(
+            cursor = db.execute(
                 """
                 UPDATE memories
                 SET embedding = ?
-                WHERE id = ? AND embedding IS NULL
+                WHERE id = ? AND embedding IS ?
                 """,
-                (json.dumps(embedding), memory_id)
+                (
+                    json.dumps(embedding),
+                    memory_id,
+                    old_embedding
+                )
             )
 
-        updated += 1
+            if cursor.rowcount:
+                updated += 1
 
     # Process historical memories.
-    for history_id, content in missing_history:
+    for history_id, content, old_embedding in missing_history:
 
         embedding = embed_text(content)
 
-        if embedding is None:
+        if not is_valid_vector(embedding):
             continue
 
         with connect() as db:
-            db.execute(
+            cursor = db.execute(
                 """
                 UPDATE memory_history
                 SET embedding = ?
-                WHERE id = ? AND embedding IS NULL
+                WHERE id = ? AND embedding IS ?
                 """,
-                (json.dumps(embedding), history_id)
+                (
+                    json.dumps(embedding),
+                    history_id,
+                    old_embedding
+                )
             )
 
-        updated += 1
+            if cursor.rowcount:
+                updated += 1
 
     return updated
-
 
 def expand_search_query(search):
     """Expand memory searches without losing the original question."""
