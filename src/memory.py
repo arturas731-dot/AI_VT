@@ -1,10 +1,13 @@
 import sqlite3
 import os
 import json
-import math
 import ollama
 import re
 from contextlib import contextmanager
+try:
+    from .vector_utils import cosine_similarity
+except ImportError:
+    from vector_utils import cosine_similarity
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -592,31 +595,6 @@ def backfill_embeddings():
         updated += 1
 
     return updated
-
-
-def cosine_similarity(a, b):
-    """Calculate similarity between two embedding vectors."""
-
-    if len(a) != len(b):
-        return 0.0
-
-    dot_product = sum(
-        x * y for x, y in zip(a, b)
-    )
-
-    magnitude_a = math.sqrt(
-        sum(x * x for x in a)
-    )
-
-    magnitude_b = math.sqrt(
-        sum(y * y for y in b)
-    )
-
-    if magnitude_a == 0 or magnitude_b == 0:
-        return 0.0
-
-    return dot_product / (magnitude_a * magnitude_b)
-
 
 
 def expand_search_query(search):

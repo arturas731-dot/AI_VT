@@ -64,8 +64,24 @@ class MemoryLogicTests(unittest.TestCase):
         )
 
     def test_cosine_similarity_invalid_vectors(self):
-        self.assertEqual(cosine_similarity([1, 2], [1]), 0.0)
-        self.assertEqual(cosine_similarity([0, 0], [1, 2]), 0.0)
+        invalid_cases = [
+            ([1, 2], [1]),
+            ([0, 0], [1, 2]),
+            (None, [1, 0]),
+            ([1, 0], None),
+            ([], [1, 0]),
+            ([1, float("nan")], [1, 0]),
+            ([1, float("inf")], [1, 0]),
+            ([True, 0], [1, 0]),
+            (["1", 0], [1, 0]),
+        ]
+
+        for vector_a, vector_b in invalid_cases:
+            with self.subTest(vector_a=vector_a, vector_b=vector_b):
+                self.assertEqual(
+                    cosine_similarity(vector_a, vector_b),
+                    0.0
+                )
 
     def test_identifier_extraction(self):
         result = extract_identifiers("BMW 530d G30")

@@ -2,18 +2,19 @@ from pathlib import Path
 import sqlite3
 import hashlib
 import json
-import math
 import zipfile
 import xml.etree.ElementTree as ET
 import ast
 import re
-
 from contextlib import contextmanager
-
 try:
     from .memory import DB_PATH, embed_text
 except ImportError:
     from memory import DB_PATH, embed_text
+try:
+    from .vector_utils import cosine_similarity, is_valid_vector
+except ImportError:
+    from vector_utils import cosine_similarity, is_valid_vector
 
 
 # Project paths
@@ -263,20 +264,9 @@ def split_python_code(content):
     return chunks
 
 def _is_valid_embedding(embedding):
-    """Check that an embedding is a non-empty finite numeric vector."""
+    """Check that an embedding is a valid numeric vector."""
 
-    if not isinstance(embedding, (list, tuple)) or not embedding:
-        return False
-
-    try:
-        return all(
-            not isinstance(value, bool)
-            and isinstance(value, (int, float))
-            and math.isfinite(value)
-            for value in embedding
-        )
-    except (OverflowError, TypeError, ValueError):
-        return False
+    return is_valid_vector(embedding)
 
 def index_files():
     """Index new or modified text files without holding SQLite during embedding generation."""
@@ -485,48 +475,6 @@ def index_files():
             indexed_count += 1
 
     return indexed_count
-
-
-def cosine_similarity(vector_a, vector_b):
-    """Calculate cosine similarity between two valid embeddings."""
-
-    # Missing or incorrectly formatted embeddings cannot be compared.
-    if not isinstance(vector_a, (list, tuple)):
-        return 0.0
-
-    if not isinstance(vector_b, (list, tuple)):
-        return 0.0
-
-    if not vector_a or len(vector_a) != len(vector_b):
-        return 0.0
-
-    # Reject invalid values before performing calculations.
-    for value in (*vector_a, *vector_b):
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-        ):
-            return 0.0
-
-    dot_product = sum(
-        a * b for a, b in zip(vector_a, vector_b)
-    )
-
-    magnitude_a = math.sqrt(sum(a * a for a in vector_a))
-    magnitude_b = math.sqrt(sum(b * b for b in vector_b))
-
-    if magnitude_a == 0 or magnitude_b == 0:
-        return 0.0
-
-    similarity = dot_product / (magnitude_a * magnitude_b)
-
-    if not math.isfinite(similarity):
-        return 0.0
-
-    return similarity
-
-
 
 def search_files(query, top_k=5):
     """Search files using semantic similarity with keyword fallback."""
