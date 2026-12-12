@@ -563,7 +563,8 @@ def search_files(query, top_k=5):
                 (score, filename, content)
             )
 
-    results.sort(reverse=True)
+    # Rank by relevance (highest first), then filename alphabetically.
+    results.sort(key=lambda result: (-result[0], result[1]))
 
     formatted_results = []
 

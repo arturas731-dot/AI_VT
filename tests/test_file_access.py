@@ -411,6 +411,48 @@ class FileAccessTests(unittest.TestCase):
         self.assertIn("data/example.txt", result)
         self.assertIn("useful information", result)
 
+    def test_search_tie_ranks_filenames_alphabetically(self):
+
+        file_access.initialize_file_database()
+
+        with file_access.connect() as db:
+            for filename in ("data/zeta.txt", "data/alpha.txt"):
+                cursor = db.execute(
+                    """
+                    INSERT INTO documents (filename, file_hash)
+                    VALUES (?, ?)
+                    """,
+                    (filename, f"hash-{filename}")
+                )
+
+                db.execute(
+                    """
+                    INSERT INTO document_chunks
+                        (document_id, chunk_index, content, embedding)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        cursor.lastrowid,
+                        0,
+                        "Test document content",
+                        json.dumps([1.0, 0.0])
+                    )
+                )
+
+        with (
+            patch("src.file_access.index_files"),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            result = file_access.search_files("test", top_k=2)
+
+        alpha_position = result.index("File: data/alpha.txt")
+        zeta_position = result.index("File: data/zeta.txt")
+
+        self.assertLess(alpha_position, zeta_position)
+
     def test_search_falls_back_to_keywords_when_embedding_fails(self):
 
         file_access.initialize_file_database()
