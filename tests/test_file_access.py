@@ -453,6 +453,48 @@ class FileAccessTests(unittest.TestCase):
         self.assertIn("data/fallback.txt", result)
         self.assertIn("useful information", result)
 
+    def test_search_falls_back_to_keywords_when_semantic_match_is_weak(self):
+
+        file_access.initialize_file_database()
+
+        with file_access.connect() as db:
+            cursor = db.execute(
+                """
+                INSERT INTO documents (filename, file_hash)
+                VALUES (?, ?)
+                """,
+                ("data/semantic-fallback.txt", "semantic-fallback-hash")
+            )
+
+            db.execute(
+                """
+                INSERT INTO document_chunks
+                    (document_id, chunk_index, content, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    0,
+                    "The test document contains useful information",
+                    json.dumps([0.0, 1.0])
+                )
+            )
+
+        with (
+            patch("src.file_access.index_files"),
+            patch(
+                "src.file_access.embed_text",
+                return_value=[1.0, 0.0]
+            )
+        ):
+            result = file_access.search_files(
+                "test document",
+                top_k=3
+            )
+
+        self.assertIn("data/semantic-fallback.txt", result)
+        self.assertIn("useful information", result)
+
     def test_embeddings_generated_outside_database_connection(self):
 
         file_access.initialize_file_database()

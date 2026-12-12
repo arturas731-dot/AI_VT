@@ -506,25 +506,32 @@ def search_files(query, top_k=5):
             and len(query_embedding) == len(embedding)
         )
 
+        # Calculate keyword relevance for every document.
+        content_terms = set(
+            re.findall(r"[a-z0-9_]+", content.lower())
+        )
+
+        matching_terms = query_terms.intersection(content_terms)
+
+        keyword_score = (
+            len(matching_terms) / len(query_terms)
+            if query_terms else 0.0
+        )
+
         if embeddings_available:
-            # Normal semantic search.
+            # Use semantic similarity as the primary score.
             score = cosine_similarity(
                 query_embedding,
                 embedding
             )
 
+            # Recover relevant keyword matches when semantic similarity is weak.
+            if score < 0.35:
+                score = max(score, keyword_score)
+
         else:
-            # Fall back to keyword matching.
-            content_terms = set(
-                re.findall(r"[a-z0-9_]+", content.lower())
-            )
-
-            matching_terms = query_terms.intersection(content_terms)
-
-            score = (
-                len(matching_terms) / len(query_terms)
-                if query_terms else 0.0
-            )
+            # Use keyword matching when embeddings are unavailable.
+            score = keyword_score
 
         # Give a ranking bonus for exact Python function/class names.
         if filename.endswith(".py"):
