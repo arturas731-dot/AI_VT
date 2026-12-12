@@ -864,5 +864,25 @@ class FileAccessTests(unittest.TestCase):
             file_access._is_valid_embedding([1.0] * 768)
         )
 
+def test_split_python_code_chunks_large_definitions(self):
+    content = (
+        "def large_function():\n"
+        + "".join(
+            f"    value_{index} = {index}\n"
+            for index in range(100)
+        )
+    )
+
+    chunks = file_access.split_python_code(content)
+
+    self.assertGreater(len(chunks), 1)
+    self.assertTrue(
+        all(len(chunk) <= 500 for chunk in chunks)
+    )
+
+    combined = "".join(chunks)
+    self.assertIn("def large_function():", combined)
+    self.assertIn("value_99", combined)
+
 if __name__ == "__main__":
     unittest.main()

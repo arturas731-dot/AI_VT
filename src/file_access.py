@@ -251,7 +251,7 @@ def split_python_code(content):
             if module_section:
                 chunks.extend(split_into_chunks(module_section))
 
-        chunks.append(section)
+        chunks.extend(split_into_chunks(section))
         position = end_line
 
     # Preserve everything after the final definition.
@@ -327,7 +327,7 @@ def index_files():
         hash_content = content
 
         if Path(filename).suffix.lower() == ".py":
-            hash_content += "\nPYTHON_CHUNKING_V2"
+            hash_content += "\nPYTHON_CHUNKING_V3"
 
         file_hash = hashlib.sha256(
             hash_content.encode("utf-8")
