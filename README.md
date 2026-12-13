@@ -14,8 +14,8 @@ Implemented:
 - Automatic memory extraction with validation and confirmation for uncertain
   corrections.
 - Persistent conversation history, rolling summaries and conversation scopes.
-- Token-aware context management with adaptive calibration using Ollama's
-  reported token counts.
+- Token-aware context management and conversation restoration using adaptive,
+  model-specific calibration learned from Ollama's reported token counts.
 - File reading and semantic search for TXT, PDF, DOCX and Python files in the
   approved `data` and `src` folders.
 - Windows system, CPU, RAM, disk, drive, battery, GPU, process and window

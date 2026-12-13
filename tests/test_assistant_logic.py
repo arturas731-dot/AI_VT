@@ -848,6 +848,43 @@ class UnresolvedConflictGuardTests(unittest.TestCase):
 
 class SummaryAuthorityRulesTests(unittest.TestCase):
 
+    def test_restored_conversation_uses_saved_token_calibration(self):
+        store = Mock()
+        store.get_summary.return_value = None
+
+        original_messages = [
+            {"role": "user", "content": "Previous question"},
+            {"role": "assistant", "content": "Previous answer"}
+        ]
+        store.load_messages.return_value = original_messages
+
+        with (
+            patch.object(chat, "conversation_store", store),
+            patch.object(
+                chat,
+                "load_token_calibration",
+                return_value=4.75
+            ) as calibration_mock,
+            patch.object(
+                chat,
+                "fit_messages_to_budget",
+                side_effect=lambda candidate, **kwargs: candidate
+            ) as fit_mock
+        ):
+            result = chat.build_conversation_messages(77)
+
+        calibration_mock.assert_called_once_with(
+            chat.MODEL,
+            chat.CONTEXT_CHARS_PER_TOKEN
+        )
+
+        self.assertEqual(
+            fit_mock.call_args.kwargs["chars_per_token"],
+            4.75
+        )
+
+        self.assertEqual(result[1:], original_messages)
+
     def test_original_user_messages_override_rolling_summary(self):
         store = Mock()
 

@@ -324,10 +324,15 @@ def build_conversation_messages(conversation_id):
         *recent_messages
     ]
 
+    effective_chars_per_token = load_token_calibration(
+        MODEL,
+        CONTEXT_CHARS_PER_TOKEN
+    )
+
     return fit_messages_to_budget(
         candidate_messages,
         max_prompt_tokens=MAX_PROMPT_TOKENS,
-        chars_per_token=CONTEXT_CHARS_PER_TOKEN
+        chars_per_token=effective_chars_per_token
     )
 
 def initialize_assistant():
