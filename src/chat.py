@@ -211,6 +211,17 @@ except ImportError:
     )
 
 try:
+    from .conversation_commands import (
+        handle_conversation_command as _handle_conversation_command,
+        handle_file_command as _handle_file_command
+    )
+except ImportError:
+    from conversation_commands import (
+        handle_conversation_command as _handle_conversation_command,
+        handle_file_command as _handle_file_command
+    )
+
+try:
     from .memory_validation import (
         UPDATE_SIGNAL_PATTERNS,
         UPDATE_STOP_WORDS,
@@ -412,6 +423,42 @@ SUMMARY_MIN_MESSAGES = 12
 SUMMARY_MAX_INPUT_CHARS = 4000
 SUMMARY_MAX_OUTPUT_CHARS = 2500
 SUMMARY_MAX_OUTPUT_TOKENS = 600
+
+def handle_conversation_command(user_input):
+    """Compatibility wrapper for conversation commands."""
+
+    def set_active_conversation(conversation_id, scope):
+        global active_conversation_id, active_conversation_scope
+
+        active_conversation_id = conversation_id
+        active_conversation_scope = scope
+
+    def set_pending_memory_update(value):
+        global pending_memory_update
+        pending_memory_update = value
+
+    return _handle_conversation_command(
+        user_input,
+        conversation_store=conversation_store,
+        build_conversation_messages=build_conversation_messages,
+        messages=messages,
+        system_prompt=SYSTEM_PROMPT,
+        active_conversation_scope=active_conversation_scope,
+        set_active_conversation=set_active_conversation,
+        set_pending_memory_update=set_pending_memory_update
+    )
+
+
+def handle_file_command(user_input):
+    """Compatibility wrapper for manual file commands."""
+
+    return _handle_file_command(
+        user_input,
+        active_conversation_scope=active_conversation_scope,
+        is_file_command_blocked=is_file_command_blocked,
+        list_files=list_files,
+        read_file=read_file
+    )
 
 # Holds a possible memory correction until the user confirms it.
 pending_memory_update = None
@@ -995,134 +1042,7 @@ if __name__ == "__main__":
 
             continue
 
-        # LIST SAVED CONVERSATIONS
-        if user_input == "/conversations":
-
-            try:
-                conversations = conversation_store.list_conversations()
-
-                if conversations:
-                    print("AI: Saved conversations:")
-
-                    for item in conversations:
-                        print(
-                            f"[{item['id']}] "
-                            f"{item['title']} | "
-                            f"{item['message_count']} messages | "
-                            f"Updated: {item['updated_at']}"
-                        )
-                else:
-                    print("AI: No saved conversations found.")
-
-            except Exception as e:
-                print(f"AI: Could not list conversations: {e}")
-
-            print()
-            continue
-
-        # RESUME A PREVIOUS CONVERSATION
-        if user_input == "/resume" or user_input.startswith("/resume "):
-
-            try:
-                conversation_id = int(user_input[7:].strip())
-
-                conversation = conversation_store.get_conversation(
-                    conversation_id
-                )
-
-                if conversation is None:
-                    print("AI: Conversation not found.\n")
-                    continue
-
-                active_conversation_id = conversation_id
-
-                active_conversation_scope = conversation["scope"]
-
-                # Never carry a pending memory confirmation between conversations.
-                pending_memory_update = None
-
-                messages[:] = build_conversation_messages(
-                    conversation_id
-                )
-
-                print(
-                    f"AI: Resumed conversation #{conversation_id}: "
-                    f"{conversation['title']}\n"
-                )
-
-            except ValueError:
-                print("AI: Usage: /resume <ID>\n")
-
-            except Exception as e:
-                print(f"AI: Could not resume conversation: {e}\n")
-
-            continue
-
-        # SEARCH PREVIOUS CONVERSATIONS
-        if user_input == "/searchchat" or user_input.startswith("/searchchat "):
-
-            query = user_input[len("/searchchat"):].strip()
-
-            if not query:
-                print("AI: Usage: /searchchat <query>\n")
-                continue
-
-            try:
-                results = conversation_store.search_messages(query)
-
-                if results:
-                    print(f"AI: Found {len(results)} matching messages:")
-
-                    for item in results:
-                        content = " ".join(item["content"].split())
-
-                        if len(content) > 400:
-                            content = content[:397] + "..."
-
-                        print(
-                            f"\n[Conversation #{item['conversation_id']}] "
-                            f"[{item['role']}] "
-                            f"[{item['created_at']}]"
-                        )
-                        print(content)
-
-                else:
-                    print("AI: No matching messages found.")
-
-            except Exception as e:
-                print(f"AI: Could not search conversations: {e}")
-
-            print()
-            continue
-
-        # START A NEW CONVERSATION
-        if user_input == "/clear":
-
-            try:
-                new_id = conversation_store.create_conversation(
-                    scope=active_conversation_scope
-                )
-
-                active_conversation_id = new_id
-
-                messages[:] = [
-                    {
-                        "role": "system",
-                        "content": SYSTEM_PROMPT
-                    }
-                ]
-
-                print(
-                    f"AI: Started a new conversation #{new_id}. "
-                    "Previous conversations are saved.\n"
-                )
-
-            except Exception as e:
-                print(f"AI: Could not start a new conversation: {e}\n")
-
-            continue
-
-            print("AI: Conversation history cleared.\n")
+        if handle_conversation_command(user_input):
             continue
 
         # Restrict manual file access according to conversation scope.
@@ -1136,35 +1056,7 @@ if __name__ == "__main__":
             )
             continue
 
-        # LIST ACCESSIBLE FILES
-        if user_input == "/files":
-
-            files = list_files()
-
-            if files:
-                print("AI: Available files:")
-                for filename in files:
-                    print(f"- {filename}")
-            else:
-                print("AI: No supported files found.")
-
-            print()
-            continue
-
-        # READ A FILE
-        if user_input.startswith("/read "):
-
-            filename = user_input[6:].strip()
-
-            if not filename:
-                print("AI: Please specify a filename.\n")
-                continue
-
-            content = read_file(filename)
-
-            print(f"\nAI: Contents of {filename}:")
-            print(content)
-            print()
+        if handle_file_command(user_input):
             continue
 
                 # LIST APPROVED APPLICATIONS
