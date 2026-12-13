@@ -1027,6 +1027,35 @@ class DecisionAcceptanceSummaryTests(unittest.TestCase):
             502
         )
 
+class AnswerQuestionContextFailureTests(unittest.TestCase):
+
+    def test_context_failure_does_not_crash_assistant(self):
+
+        output = io.StringIO()
+
+        test_messages = [
+            {"role": "system", "content": "Test system prompt"}
+        ]
+
+        with (
+            patch.object(chat, "messages", test_messages),
+            patch.object(
+                chat,
+                "_build_answer_context",
+                side_effect=RuntimeError("Simulated database failure")
+            ),
+            redirect_stdout(output)
+        ):
+            result = chat.answer_question("Test question")
+
+        self.assertFalse(result)
+
+        self.assertIn(
+            "Could not retrieve response context",
+            output.getvalue()
+        )
+
+        self.assertEqual(len(test_messages), 1)
 
 if __name__ == "__main__":
     unittest.main()

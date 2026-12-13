@@ -503,19 +503,25 @@ def answer_question(user_input):
     current long-term memories and historical memories.
     """
 
-    # Personal memory retrieval follows the active conversation scope.
-    context = _build_answer_context(
-        user_input,
-        conversation_scope=active_conversation_scope,
-        conversation_id=active_conversation_id,
-        conversation_store=conversation_store,
-        should_search_personal_memories=should_search_personal_memories,
-        should_search_project_files=should_search_project_files,
-        get_relevant_memories=get_relevant_memories,
-        search_files=search_files,
-        find_relevant_unresolved_conflict=find_relevant_unresolved_conflict,
-        memories_with_importance=memories_with_importance
-    )
+    try:
+        context = _build_answer_context(
+            user_input,
+            conversation_scope=active_conversation_scope,
+            conversation_id=active_conversation_id,
+            conversation_store=conversation_store,
+            should_search_personal_memories=should_search_personal_memories,
+            should_search_project_files=should_search_project_files,
+            get_relevant_memories=get_relevant_memories,
+            search_files=search_files,
+            find_relevant_unresolved_conflict=find_relevant_unresolved_conflict,
+            memories_with_importance=memories_with_importance
+        )
+
+    except Exception as error:
+        print(
+            f"AI Error: Could not retrieve response context: {error}\n"
+        )
+        return False
 
     current_message = context["current_message"]
     file_context = context["file_context"]
