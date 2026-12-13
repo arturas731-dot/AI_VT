@@ -141,9 +141,19 @@ except ImportError:
     )
 
 try:
-    from .context_manager import fit_messages_to_budget
+    from .context_manager import (
+        fit_messages_to_budget,
+        estimate_message_tokens,
+        load_token_calibration,
+        update_token_calibration
+    )
 except ImportError:
-    from context_manager import fit_messages_to_budget
+    from context_manager import (
+        fit_messages_to_budget,
+        estimate_message_tokens,
+        load_token_calibration,
+        update_token_calibration
+    )
 
 try:
     from .voice_input import listen_once
@@ -217,6 +227,14 @@ SOURCE AND DECISION AUTHORITY:
 - Never interpret silence or lack of objection as acceptance.
 - Preserve explicit corrections and distinguish superseded facts.
 - If requirements remain contradictory and unresolved, ask for clarification.
+
+PROJECT SOURCE CODE:
+- Retrieved project files are the primary evidence for questions about the project implementation.
+- Use exact filenames, function names, class names and variable names from the retrieved source.
+- Never invent functions, classes, filenames, APIs or implementation details.
+- If the requested source is missing or incomplete, explicitly say so.
+- Distinguish verified implementation from assumptions or interpretations.
+- Do not claim to have inspected code that was not provided in the retrieved source.
 
 GENERAL:
 - Answer naturally and accurately.
@@ -1649,7 +1667,7 @@ IMPORTANT RULES:
                     f"[Archived: {archived_at}]\n"
                 )
 
-    current_message = memory_context + file_context + conversation_context + """
+    current_message = memory_context + conversation_context + """
 
 MEMORY SAFETY RULES:
 - Memory changes are handled separately by the memory manager.
@@ -1662,6 +1680,16 @@ MEMORY SAFETY RULES:
 
 User's latest message:
 """ + user_input
+
+    # Keep project evidence separate from ordinary conversation history.
+    # The context manager will prioritize this message.
+    project_evidence_messages = []
+
+    if file_context:
+        project_evidence_messages.append({
+            "role": "user",
+            "content": file_context
+        })
 
     messages.append({
         "role": "user",
@@ -1680,11 +1708,68 @@ User's latest message:
                 "requirements reconciled."
             )
         else:
+            effective_chars_per_token = load_token_calibration(
+                MODEL,
+                CONTEXT_CHARS_PER_TOKEN
+            )
             model_messages = fit_messages_to_budget(
                 messages,
                 max_prompt_tokens=MAX_PROMPT_TOKENS,
-                chars_per_token=CONTEXT_CHARS_PER_TOKEN
+                chars_per_token=effective_chars_per_token,
+                protected_messages=project_evidence_messages
             )
+
+            # Calculate estimated prompt token usage.
+            estimated_prompt_tokens = sum(
+                estimate_message_tokens(
+                    message,
+                    chars_per_token=effective_chars_per_token
+                )
+                for message in model_messages
+            )
+
+            remaining_prompt_tokens = max(
+                0,
+                MAX_PROMPT_TOKENS - estimated_prompt_tokens
+            )
+
+            # Verify that retrieved project evidence survived context fitting.
+            evidence_in_prompt = (
+                bool(file_context)
+                and any(
+                    message.get("content") == file_context
+                    for message in model_messages
+                )
+            )
+
+            print("\n[Context Usage]")
+            print(
+                f"Estimated prompt: "
+                f"{estimated_prompt_tokens:,} / "
+                f"{MAX_PROMPT_TOKENS:,} tokens"
+            )
+            print(
+                f"Prompt budget remaining: "
+                f"{remaining_prompt_tokens:,} tokens"
+            )
+            print(f"Model context: {MODEL_CONTEXT_TOKENS:,} tokens")
+            print(f"Reserved for response: {MODEL_OUTPUT_TOKENS:,} tokens")
+            print(
+                f"Safety margin: "
+                f"{CONTEXT_SAFETY_MARGIN_TOKENS:,} tokens"
+            )
+
+            if file_context:
+                print(
+                    f"Retrieved project entries: "
+                    f"{file_context.count('File:')}"
+                )
+                print(
+                    f"Project evidence in prompt: "
+                    f"{'YES' if evidence_in_prompt else 'NO'}"
+                )
+            else:
+                print("Project evidence: No files retrieved")
 
             response = ollama.chat(
                 model=MODEL,
@@ -1694,6 +1779,73 @@ User's latest message:
                     "num_predict": MODEL_OUTPUT_TOKENS
                 }
             )
+
+            # Read actual token counts reported by Ollama.
+            prompt_eval_count = getattr(
+                response, "prompt_eval_count", None
+            )
+            eval_count = getattr(
+                response, "eval_count", None
+            )
+
+            if (
+                isinstance(prompt_eval_count, int)
+                and not isinstance(prompt_eval_count, bool)
+                and prompt_eval_count > 0
+            ):
+                previous_calibration = effective_chars_per_token
+
+                effective_chars_per_token = update_token_calibration(
+                    model_messages,
+                    prompt_eval_count,
+                    MODEL,
+                    effective_chars_per_token
+                )
+
+                print(
+                    f"Token calibration: "
+                    f"{previous_calibration:.2f} -> "
+                    f"{effective_chars_per_token:.2f} characters/token"
+                )
+
+            # Also support dictionary responses used by tests.
+            if isinstance(response, dict):
+                prompt_eval_count = response.get(
+                    "prompt_eval_count",
+                    prompt_eval_count
+                )
+                eval_count = response.get(
+                    "eval_count",
+                    eval_count
+                )
+
+            print("\n[Ollama Token Usage]")
+
+            if prompt_eval_count is not None:
+                print(f"Actual prompt tokens: {prompt_eval_count:,}")
+            else:
+                print("Actual prompt tokens: Unavailable")
+
+            if eval_count is not None:
+                print(f"Actual response tokens: {eval_count:,}")
+            else:
+                print("Actual response tokens: Unavailable")
+
+            if (
+                isinstance(prompt_eval_count, (int, float))
+                and isinstance(eval_count, (int, float))
+            ):
+                remaining_model_context = max(
+                    0,
+                    MODEL_CONTEXT_TOKENS
+                    - int(prompt_eval_count)
+                    - int(eval_count)
+                )
+
+                print(
+                    f"Model context remaining after response: "
+                    f"{remaining_model_context:,} tokens"
+                )
 
             answer = response["message"]["content"].strip()
 
@@ -1742,6 +1894,18 @@ User's latest message:
                         f"[Chat history warning] "
                         f"Could not refresh model context: {context_error}"
                     )
+
+        # Speak the response using Pocket TTS.
+        try:
+            try:
+                from .voice_output import speak
+            except ImportError:
+                from voice_output import speak
+
+            speak(answer)
+
+        except Exception as voice_error:
+            print(f"[Voice output warning] {voice_error}")
 
         return True
 

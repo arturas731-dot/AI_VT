@@ -13,6 +13,9 @@ Implemented:
   levels, duplicate prevention and archived previous versions.
 - Automatic memory extraction with validation and confirmation for uncertain
   corrections.
+- Persistent conversation history, rolling summaries and conversation scopes.
+- Token-aware context management with adaptive calibration using Ollama's
+  reported token counts.
 - File reading and semantic search for TXT, PDF, DOCX and Python files in the
   approved `data` and `src` folders.
 - Windows system, CPU, RAM, disk, drive, battery, GPU, process and window
@@ -20,34 +23,38 @@ Implemented:
 - Confirmed application, file, folder, window, mouse and keyboard operations.
 - Primary-monitor screen capture and OCR-based text-control localization.
 - English speech recognition using Faster-Whisper `small.en`.
-- Unit and Ollama integration tests.
+- Local text-to-speech using Pocket TTS with the provisional Jane voice.
+- Voice interruption during speech playback using dedicated stop commands.
+- A transparent 2D Qt avatar with idle, talking and blinking states.
+- Unit tests and Ollama integration tests.
 
 Not yet implemented:
 
-- Local text-to-speech and full two-way spoken conversation.
-- Wake-word detection and speech interruption.
-- VTuber avatar, lip synchronization and expressions.
-- GUI.
-- Game-file analysis/modding workflows.
+- Wake-word detection.
+- Phoneme-level lip synchronization.
+- Advanced avatar expressions and animation.
+- A full desktop GUI.
+- Game-file analysis and modding workflows.
 - Autonomous code modification and self-development.
 
 Known current limitations:
 
 - Voice recognition is configured for English and uses a fixed microphone ID
   in `src/voice_input.py`.
-- Conversation context is held in memory during the running process; it is
-  not a persistent transcript across restarts. Long-term facts are stored in
-  SQLite separately.
+- Voice interruption recognizes a limited set of dedicated stop commands.
+- The avatar switches between predefined images; it does not track actual
+  speech phonemes.
+- Conversation transcripts are persisted in SQLite, while model context is
+  rebuilt from summaries and recent messages within the context budget.
 - File access/search recursively scans supported files in the approved
   `data` and `src` directories and their subdirectories. It does not scan
   arbitrary folders throughout the PC.
 - OCR localization is the active screen-control path. The Gemma-based
   `analyze_screen()` and `locate_control()` functions in `screen_vision.py`
   are not currently exposed through the normal chat command loop.
-- The assistant may need to be launched from an elevated PowerShell session
-  to interact with elevated Windows applications. Do not disable UAC or
-  Windows security controls to make automation work.
-
+- The assistant does not automatically obtain administrator privileges.
+  Windows may restrict interaction with applications running at a higher
+  privilege level.
 ## Requirements
 
 - Windows 10/11 with an interactive desktop session for GUI automation.

@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ProjectRoot
 
@@ -29,13 +29,42 @@ Write-Host "`n=== Compilation Check ===" -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { Write-Host "Compilation failed." -ForegroundColor Red; exit 1 }
 Write-Host "Compilation successful." -ForegroundColor Green
 
-Write-Host "`n=== Unit Tests ===" -ForegroundColor Cyan
-& $Python -m unittest discover -s tests -v
-if ($LASTEXITCODE -ne 0) { Write-Host "Unit tests failed." -ForegroundColor Red; exit 1 }
+# Disable speech output during automated tests.
+$PreviousDisableTts = $env:AI_VT_DISABLE_TTS
+$TestFailure = $null
 
-Write-Host "`n=== Ollama Integration Tests ===" -ForegroundColor Cyan
-& $Python -m unittest discover -s integration_tests -v
-if ($LASTEXITCODE -ne 0) { Write-Host "Integration tests failed." -ForegroundColor Red; exit 1 }
+try {
+    $env:AI_VT_DISABLE_TTS = "1"
+
+    Write-Host "`n=== Unit Tests ===" -ForegroundColor Cyan
+    & $Python -m unittest discover -s tests -v
+
+    if ($LASTEXITCODE -ne 0) {
+        $TestFailure = "Unit tests failed."
+    }
+    else {
+        Write-Host "`n=== Ollama Integration Tests ===" -ForegroundColor Cyan
+        & $Python -m unittest discover -s integration_tests -v
+
+        if ($LASTEXITCODE -ne 0) {
+            $TestFailure = "Integration tests failed."
+        }
+    }
+}
+finally {
+    # Restore the original environment variable.
+    if ($null -eq $PreviousDisableTts) {
+        Remove-Item Env:AI_VT_DISABLE_TTS -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:AI_VT_DISABLE_TTS = $PreviousDisableTts
+    }
+}
+
+if ($TestFailure) {
+    Write-Host $TestFailure -ForegroundColor Red
+    exit 1
+}
 
 Write-Host "`n========================================" -ForegroundColor Green
 Write-Host " ALL CHECKS PASSED SUCCESSFULLY!" -ForegroundColor Green

@@ -1,0 +1,8 @@
+{
+    "qwen2.5-coder:7b": {
+        "chars_per_token": 4.652,
+        "samples": 17,
+        "last_estimated_tokens": 1128,
+        "last_actual_tokens": 1026
+    }
+}

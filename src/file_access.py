@@ -494,6 +494,71 @@ def search_files(query, top_k=5):
 
     index_files()
 
+    # Exact filename matches take priority over semantic search.
+    normalized_query = query.replace("\\", "/").casefold()
+
+    with connect() as db:
+        filenames = [
+            row[0]
+            for row in db.execute(
+                "SELECT filename FROM documents"
+            ).fetchall()
+        ]
+
+        exact_filenames = [
+            filename
+            for filename in filenames
+            if filename.replace("\\", "/").casefold()
+            in normalized_query
+        ]
+
+        if exact_filenames:
+            formatted_results = []
+
+            for filename in exact_filenames:
+
+                if Path(filename).suffix.lower() == ".py":
+                    content = read_file(filename)
+
+                    if content.startswith("Error:"):
+                        formatted_results.append(
+                            f"File: {filename}\n{content}"
+                        )
+                        continue
+
+                    formatted_results.append(
+                        _extract_python_file_context(
+                            filename,
+                            content,
+                            query
+                        )
+                    )
+
+                else:
+                    rows = db.execute(
+                        """
+                        SELECT document_chunks.chunk_index,
+                               document_chunks.content
+                        FROM document_chunks
+                        JOIN documents
+                            ON documents.id = document_chunks.document_id
+                        WHERE documents.filename = ?
+                        ORDER BY document_chunks.chunk_index
+                        """,
+                        (filename,)
+                    ).fetchall()
+
+                    formatted_results.append(
+                        "\n\n".join(
+                            f"File: {filename}\n"
+                            f"Chunk: {chunk_index + 1}\n"
+                            f"Content: {content}"
+                            for chunk_index, content in rows
+                        )
+                    )
+
+            return "\n\n".join(formatted_results)
+
     query_embedding = embed_text(query)
     results = []
 
@@ -603,3 +668,222 @@ def search_files(query, top_k=5):
         )
 
     return "\n\n".join(formatted_results)
+
+def _extract_python_file_context(filename, content, query):
+    """Build compact, source-grounded context from a Python file."""
+
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return (
+            f"File: {filename}\n"
+            "Warning: Python AST parsing failed. "
+            "Source excerpt follows:\n"
+            + content[:6000]
+        )
+
+    lines = content.splitlines()
+
+    # Build parent relationships to identify methods and nested functions.
+    parents = {}
+
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+
+    functions = [
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+
+    functions.sort(key=lambda node: node.lineno)
+
+    def qualified_name(node):
+        parts = [node.name]
+        parent = parents.get(node)
+
+        while parent is not None:
+            if isinstance(
+                parent,
+                (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            ):
+                parts.append(parent.name)
+
+            parent = parents.get(parent)
+
+        return ".".join(reversed(parts))
+
+    def source_start(node):
+        decorator_lines = [
+            decorator.lineno
+            for decorator in node.decorator_list
+        ]
+        return min([node.lineno] + decorator_lines) - 1
+
+    def function_header(node):
+        start = source_start(node)
+        body_start = node.body[0].lineno - 1
+
+        return "\n".join(lines[start:body_start]).strip()
+
+    def call_name(node):
+        parts = []
+
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+
+        if isinstance(node, ast.Name):
+            parts.append(node.id)
+            return ".".join(reversed(parts))
+
+        return None
+
+    def function_calls(node):
+        names = []
+        seen = set()
+
+        for item in ast.walk(node):
+            if isinstance(item, ast.Call):
+                name = call_name(item.func)
+
+                if name and name not in seen:
+                    names.append(name)
+                    seen.add(name)
+
+        return names[:18]
+
+    def function_summary(node):
+        name = qualified_name(node)
+        header = function_header(node)
+        docstring = ast.get_docstring(node)
+        calls = function_calls(node)
+
+        parts = [
+            f"Function: {name}",
+            f"Signature:\n{header}"
+        ]
+
+        if docstring:
+            parts.append(f"Docstring: {docstring}")
+        else:
+            parts.append("Docstring: None")
+
+        if calls:
+            parts.append(
+                "Calls found in implementation: "
+                + ", ".join(calls)
+            )
+
+        return "\n".join(parts)
+
+    query_lower = query.casefold()
+
+    inventory_requested = (
+        bool(re.search(
+            r"\b(function|functions|method|methods)\b",
+            query_lower
+        ))
+        and bool(re.search(
+            r"\b(list|every|all|defined|names|inventory)\b",
+            query_lower
+        ))
+    )
+
+    # A function name explicitly mentioned in the question
+    # takes priority over a general inventory.
+    matched_functions = []
+
+    for node in functions:
+        pattern = (
+            r"(?<![a-zA-Z0-9_])"
+            + re.escape(node.name)
+            + r"(?![a-zA-Z0-9_])"
+        )
+
+        if re.search(pattern, query, re.IGNORECASE):
+            matched_functions.append(node)
+
+    if matched_functions and not inventory_requested:
+        blocks = []
+        total_chars = 0
+        max_chars = 6000
+
+        for node in matched_functions:
+            # Reconstruct executable Python syntax without comments
+            # and unnecessary blank lines.
+            source = ast.unparse(node)
+
+            # Include module-level constants referenced by this function.
+            referenced_names = {
+                item.id
+                for item in ast.walk(node)
+                if isinstance(item, ast.Name)
+                and isinstance(item.ctx, ast.Load)
+            }
+
+            supporting_definitions = []
+
+            for module_node in tree.body:
+                if isinstance(module_node, ast.Assign):
+                    targets = module_node.targets
+                elif isinstance(module_node, ast.AnnAssign):
+                    targets = [module_node.target]
+                else:
+                    continue
+
+                assigned_names = {
+                    item.id
+                    for target in targets
+                    for item in ast.walk(target)
+                    if isinstance(item, ast.Name)
+                }
+
+                if assigned_names.intersection(referenced_names):
+                    supporting_definitions.append(ast.unparse(module_node))
+
+            supporting_text = "\n".join(supporting_definitions)
+
+            block = (
+                f"File: {filename}\n"
+                f"Verified source definition: {qualified_name(node)}\n"
+                f"Supporting module constants:\n{supporting_text}\n\n"
+                f"Function implementation:\n{source}"
+            )
+
+            if total_chars + len(block) > max_chars:
+                blocks.append(
+                    "[Additional matching definitions omitted "
+                    "to respect the source context limit.]"
+                )
+                break
+
+            blocks.append(block)
+            total_chars += len(block)
+
+        return "\n\n".join(blocks)
+
+    # Compact inventory: no function bodies are copied.
+    if functions:
+        inventory = [
+            f"File: {filename}",
+            "Python function inventory generated from the parsed source.",
+            f"Total functions and methods: {len(functions)}",
+            ""
+        ]
+
+        for node in functions:
+            inventory.append(function_summary(node))
+            inventory.append("")
+
+        return "\n".join(inventory)
+
+    return (
+        f"File: {filename}\n"
+        "No functions or methods were found in this Python file.\n"
+        "Module-level declarations:\n"
+        + "\n".join(
+            f"- {type(node).__name__}: {getattr(node, 'name', '<unnamed>')}"
+            for node in tree.body
+        )
+    )

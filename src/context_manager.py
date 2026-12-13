@@ -1,7 +1,9 @@
 """Token-budget-aware conversation context management."""
 
 import math
-
+import math
+import json
+from pathlib import Path
 
 DEFAULT_CHARS_PER_TOKEN = 3.0
 DEFAULT_MESSAGE_OVERHEAD = 8
@@ -9,6 +11,18 @@ DEFAULT_MESSAGE_OVERHEAD = 8
 TRUNCATION_MARKER = (
     "[Earlier content omitted to fit the model context budget.]\n"
 )
+
+TOKEN_CALIBRATION_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "config"
+    / "token_calibration.json"
+)
+
+TOKEN_CALIBRATION_SAFETY_FACTOR = 0.90
+TOKEN_CALIBRATION_SMOOTHING = 0.35
+
+MIN_CHARS_PER_TOKEN = 2.0
+MAX_CHARS_PER_TOKEN = 8.0
 
 
 def estimate_tokens(text, chars_per_token=DEFAULT_CHARS_PER_TOKEN):
@@ -47,6 +61,140 @@ def estimate_message_tokens(
         + message_overhead
     )
 
+def load_token_calibration(model_name, fallback):
+    """Load the saved token calibration for a model."""
+
+    if not isinstance(model_name, str) or not model_name.strip():
+        return fallback
+
+    try:
+        data = json.loads(
+            TOKEN_CALIBRATION_PATH.read_text(encoding="utf-8")
+        )
+
+        value = data.get(model_name, {}).get("chars_per_token")
+
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and MIN_CHARS_PER_TOKEN <= value <= MAX_CHARS_PER_TOKEN
+        ):
+            return float(value)
+
+    except (OSError, ValueError, TypeError):
+        pass
+
+    return float(fallback)
+
+
+def update_token_calibration(
+    messages,
+    actual_prompt_tokens,
+    model_name,
+    current_chars_per_token
+):
+    """Calibrate the estimator using Ollama's actual prompt token count."""
+
+    if not isinstance(messages, list):
+        return current_chars_per_token
+
+    if (
+        isinstance(actual_prompt_tokens, bool)
+        or not isinstance(actual_prompt_tokens, int)
+        or actual_prompt_tokens <= 0
+    ):
+        return current_chars_per_token
+
+    estimated_tokens = sum(
+        estimate_message_tokens(
+            message,
+            chars_per_token=current_chars_per_token
+        )
+        for message in messages
+    )
+
+    if estimated_tokens <= 0:
+        return current_chars_per_token
+
+    # Calculate the observed ratio and retain a conservative margin.
+    observed_chars_per_token = (
+        current_chars_per_token
+        * estimated_tokens
+        / actual_prompt_tokens
+    )
+
+    target = (
+        observed_chars_per_token
+        * TOKEN_CALIBRATION_SAFETY_FACTOR
+    )
+
+    target = max(
+        MIN_CHARS_PER_TOKEN,
+        min(MAX_CHARS_PER_TOKEN, target)
+    )
+
+    try:
+        data = json.loads(
+            TOKEN_CALIBRATION_PATH.read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError, TypeError):
+        data = {}
+
+    previous = data.get(model_name, {})
+
+    samples = previous.get("samples", 0)
+
+    if not isinstance(samples, int) or isinstance(samples, bool):
+        samples = 0
+
+    previous_value = previous.get("chars_per_token")
+
+    if samples == 0:
+        calibrated = target
+    else:
+        if (
+            not isinstance(previous_value, (int, float))
+            or isinstance(previous_value, bool)
+            or not MIN_CHARS_PER_TOKEN <= previous_value <= MAX_CHARS_PER_TOKEN
+        ):
+            previous_value = current_chars_per_token
+
+        calibrated = (
+            previous_value * (1 - TOKEN_CALIBRATION_SMOOTHING)
+            + target * TOKEN_CALIBRATION_SMOOTHING
+        )
+
+    calibrated = max(
+        MIN_CHARS_PER_TOKEN,
+        min(MAX_CHARS_PER_TOKEN, calibrated)
+    )
+
+    data[model_name] = {
+        "chars_per_token": round(calibrated, 3),
+        "samples": samples + 1,
+        "last_estimated_tokens": estimated_tokens,
+        "last_actual_tokens": actual_prompt_tokens
+    }
+
+    try:
+        TOKEN_CALIBRATION_PATH.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        temporary_path = TOKEN_CALIBRATION_PATH.with_suffix(".tmp")
+
+        temporary_path.write_text(
+            json.dumps(data, indent=4),
+            encoding="utf-8"
+        )
+
+        temporary_path.replace(TOKEN_CALIBRATION_PATH)
+
+    except OSError as error:
+        print(f"[Token calibration warning] {error}")
+
+    return calibrated
 
 def _truncate_latest_message(
     message,
@@ -86,15 +234,19 @@ def fit_messages_to_budget(
     messages,
     max_prompt_tokens,
     chars_per_token=DEFAULT_CHARS_PER_TOKEN,
-    message_overhead=DEFAULT_MESSAGE_OVERHEAD
+    message_overhead=DEFAULT_MESSAGE_OVERHEAD,
+    protected_messages=None
 ):
     """
     Fit messages into a prompt budget.
 
-    Keeps the system message, newest conversation exchanges,
-    and the latest unanswered user message when possible.
+    Priority:
+    1. System instructions.
+    2. Protected project evidence.
+    3. Latest user message.
+    4. Newest complete conversation exchanges.
 
-    Older messages are removed from the model context only.
+    Older messages are removed from model context only.
     Original conversation records remain untouched.
     """
 
@@ -115,20 +267,30 @@ def fit_messages_to_budget(
     ):
         raise ValueError("message_overhead must be non-negative.")
 
-    if not messages:
+    if protected_messages is None:
+        protected_messages = []
+
+    if not isinstance(protected_messages, list):
+        raise TypeError("Protected messages must be a list.")
+
+    for message in protected_messages:
+        if not isinstance(message, dict):
+            raise TypeError("Each protected message must be a dictionary.")
+
+    if not messages and not protected_messages:
         return []
 
     system_message = None
     conversation_messages = messages
 
-    if messages[0].get("role") == "system":
+    if messages and messages[0].get("role") == "system":
         system_message = dict(messages[0])
         conversation_messages = messages[1:]
 
     result = []
-
     remaining = max_prompt_tokens
 
+    # 1. Preserve system instructions.
     if system_message is not None:
         system_cost = estimate_message_tokens(
             system_message,
@@ -144,14 +306,33 @@ def fit_messages_to_budget(
         result.append(system_message)
         remaining -= system_cost
 
+    # 2. Preserve project evidence before conversation history.
+    for message in protected_messages:
+        protected = dict(message)
+
+        protected_cost = estimate_message_tokens(
+            protected,
+            chars_per_token,
+            message_overhead
+        )
+
+        if protected_cost > remaining:
+            raise ValueError(
+                "Protected project evidence exceeds the remaining "
+                "prompt budget. Reduce the retrieved source context."
+            )
+
+        result.append(protected)
+        remaining -= protected_cost
+
     if not conversation_messages:
         return result
 
-    # Build complete exchanges, newest first.
+    # 3. Build complete conversation exchanges, newest first.
     blocks = []
     index = len(conversation_messages) - 1
 
-    # An unanswered latest user message must be preserved.
+    # Preserve the latest unanswered user message.
     if conversation_messages[index].get("role") == "user":
         blocks.append([
             dict(conversation_messages[index])
@@ -159,7 +340,6 @@ def fit_messages_to_budget(
         index -= 1
 
     while index >= 0:
-
         current = conversation_messages[index]
 
         if (
@@ -172,15 +352,13 @@ def fit_messages_to_budget(
                 dict(current)
             ])
             index -= 2
-
         else:
-            # Stop rather than include an incomplete older exchange.
             break
 
     selected_blocks = []
 
+    # 4. Add the latest message and newest exchanges while space remains.
     for block in blocks:
-
         block_cost = sum(
             estimate_message_tokens(
                 message,
@@ -195,8 +373,7 @@ def fit_messages_to_budget(
             remaining -= block_cost
             continue
 
-        # If the latest user message alone is too large,
-        # preserve its ending instead of discarding the question.
+        # Preserve the latest question by truncating its beginning.
         if not selected_blocks and len(block) == 1:
             latest = _truncate_latest_message(
                 block[0],
