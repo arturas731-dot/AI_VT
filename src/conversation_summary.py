@@ -146,7 +146,7 @@ Do not add an introduction or extra headings.
         if len(summary) > max_output_chars:
             print(
                 "[Chat summary warning] Generated summary exceeded "
-                f"{SUMMARY_MAX_OUTPUT_CHARS} characters. "
+                f"{max_output_chars} characters. "
                 "Existing summary was preserved."
             )
             return False
