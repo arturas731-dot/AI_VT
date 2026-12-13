@@ -55,6 +55,31 @@ Known current limitations:
 - The assistant does not automatically obtain administrator privileges.
   Windows may restrict interaction with applications running at a higher
   privilege level.
+
+## Development roadmap
+
+Development is organized into several phases:
+
+1. Core assistant foundation — completed.
+2. Architecture stabilization and reliability.
+3. Basic text chat GUI.
+4. Better voice interaction.
+5. VTuber avatar improvements.
+6. Advanced desktop interface.
+7. Advanced programming assistant.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the
+complete development plan.
+
+## Architecture
+
+The project uses a modular architecture that separates
+conversation management, memory, file access, PC automation,
+voice processing and avatar functionality.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+for the architecture overview and module responsibilities.
+
 ## Requirements
 
 - Windows 10/11 with an interactive desktop session for GUI automation.
@@ -151,6 +176,9 @@ running local Ollama service and the required models.
 AI_VT/
   config/            Local SQLite database (not committed)
   data/              User-approved documents (not committed)
+  docs/
+    ARCHITECTURE.md
+    ROADMAP.md
   integration_tests/ Local Ollama integration tests
   logs/              Runtime logs (not committed)
   models/            Local speech/vision model files (not committed)
