@@ -6,6 +6,7 @@ from unittest.mock import patch
 import sqlite3
 from contextlib import contextmanager
 import src.file_access as file_access
+import zipfile
 
 VALID_EMBEDDING = [1.0] + [0.0] * (
     file_access.EMBEDDING_DIMENSIONS - 1
@@ -59,6 +60,59 @@ class FileAccessTests(unittest.TestCase):
         result = file_access.read_file("data/sample.txt")
 
         self.assertEqual(result, "Hello from the test file")
+
+    def test_read_supported_docx_file(self):
+        docx_path = self.data_dir / "sample.docx"
+
+        xml_content = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+            'wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>'
+            'Hello from DOCX'
+            '</w:t></w:r></w:p></w:body></w:document>'
+        )
+
+        with zipfile.ZipFile(
+            docx_path,
+            "w",
+            compression=zipfile.ZIP_DEFLATED
+        ) as docx:
+            docx.writestr("word/document.xml", xml_content)
+
+        result = file_access.read_file("data/sample.docx")
+
+        self.assertEqual(result, "Hello from DOCX")
+
+    def test_reject_oversized_docx_xml(self):
+        docx_path = self.data_dir / "large.docx"
+
+        xml_content = (
+            '<document>'
+            + ("A" * 1000)
+            + '</document>'
+        )
+
+        with zipfile.ZipFile(
+            docx_path,
+            "w",
+            compression=zipfile.ZIP_DEFLATED
+        ) as docx:
+            docx.writestr("word/document.xml", xml_content)
+
+        # The compressed DOCX remains below the normal file-size limit.
+        self.assertLess(
+            docx_path.stat().st_size,
+            file_access.MAX_FILE_SIZE
+        )
+
+        with patch.object(file_access, "MAX_DOCX_XML_SIZE", 256):
+            result = file_access.read_file("data/large.docx")
+
+        self.assertIn(
+            "Word document content exceeds",
+            result
+        )
 
     def test_reject_access_outside_approved_directories(self):
         (self.root / "secret.txt").write_text(

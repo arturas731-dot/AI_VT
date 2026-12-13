@@ -29,6 +29,7 @@ ALLOWED_DIRECTORIES = {
 
 ALLOWED_EXTENSIONS = {".txt", ".pdf", ".docx", ".py"}
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
+MAX_DOCX_XML_SIZE = 10 * 1024 * 1024  # 10 MB
 
 # Maximum combined source context returned by one search.
 MAX_SOURCE_CONTEXT_CHARS = 6000
@@ -193,7 +194,24 @@ def read_file(filename):
 
         if file_path.suffix.lower() == ".docx":
             with zipfile.ZipFile(file_path, "r") as docx:
-                xml_content = docx.read("word/document.xml")
+                document_xml = docx.getinfo("word/document.xml")
+
+                if document_xml.file_size > MAX_DOCX_XML_SIZE:
+                    return (
+                        "Error: Word document content exceeds "
+                        "the maximum allowed size of 10 MB."
+                    )
+
+                with docx.open(document_xml) as xml_file:
+                    xml_content = xml_file.read(
+                        MAX_DOCX_XML_SIZE + 1
+                    )
+
+            if len(xml_content) > MAX_DOCX_XML_SIZE:
+                return (
+                    "Error: Word document content exceeds "
+                    "the maximum allowed size of 10 MB."
+                )
 
             root = ET.fromstring(xml_content)
 
