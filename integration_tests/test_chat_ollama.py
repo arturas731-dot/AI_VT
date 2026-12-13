@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import src.memory as memory
 import src.chat as chat
-
+import integration_tests.ollama_cleanup
 
 class QwenChatIntegrationTests(unittest.TestCase):
 

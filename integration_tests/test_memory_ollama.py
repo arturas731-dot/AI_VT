@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import src.memory as memory
+import integration_tests.ollama_cleanup
 
 
 class OllamaMemoryIntegrationTests(unittest.TestCase):
