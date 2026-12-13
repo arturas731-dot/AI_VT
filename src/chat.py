@@ -443,34 +443,6 @@ def update_conversation_summary(conversation_id):
         max_output_tokens=SUMMARY_MAX_OUTPUT_TOKENS
     )
 
-# Automatic updates need deterministic confirmation from the user's message.
-# The language model's "update" decision is never sufficient on its own.
-UPDATE_SIGNAL_PATTERNS = [
-    r"\bactually\b",
-    r"\bcorrection\b",
-    r"\bi was wrong\b",
-    r"\bthat was wrong\b",
-    r"\bno longer\b",
-    r"\bnot anymore\b",
-    r"\bsold\b",
-    r"\breplaced?\b",
-    r"\bswitched?\b",
-    r"\bchanged?\b",
-    r"\binstead\b",
-    r"\bnow\s+(?:own|drive|have)\b",
-]
-
-UPDATE_STOP_WORDS = {
-    "user", "owns", "own", "building", "build", "local", "assistant",
-    "using", "use", "uses", "project", "the", "and", "is", "are",
-    "was", "were", "has", "have", "had", "with", "for", "from",
-    "that", "this", "into", "now", "not", "no", "longer", "actually",
-    "instead", "sold", "bought", "changed", "change", "replaced",
-    "replace", "switched", "switch", "previous", "correct",
-    "correction", "wrong", "used", "to", "a", "an", "i", "it",
-    "its", "of", "on", "in", "at", "by", "my", "me",
-}
-
 def handle_pending_memory_confirmation(user_input):
     """Compatibility wrapper for pending memory confirmation."""
 

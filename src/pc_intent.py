@@ -7,12 +7,12 @@ import re
 import ollama
 
 try:
-    from .input_control import (
+    from .input_policy import (
         ALLOWED_KEYS as INPUT_ALLOWED_KEYS,
         ALLOWED_MOUSE_BUTTONS as INPUT_ALLOWED_MOUSE_BUTTONS
     )
 except ImportError:
-    from input_control import (
+    from input_policy import (
         ALLOWED_KEYS as INPUT_ALLOWED_KEYS,
         ALLOWED_MOUSE_BUTTONS as INPUT_ALLOWED_MOUSE_BUTTONS
     )

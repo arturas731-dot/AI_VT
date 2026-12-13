@@ -11,6 +11,16 @@ try:
 except ImportError:
     from pc_control import _find_window, focus_window
 
+try:
+    from .input_policy import (
+        ALLOWED_KEYS,
+        ALLOWED_MOUSE_BUTTONS
+    )
+except ImportError:
+    from input_policy import (
+        ALLOWED_KEYS,
+        ALLOWED_MOUSE_BUTTONS
+    )
 
 # SAFETY SETTINGS
 pyautogui.FAILSAFE = True
