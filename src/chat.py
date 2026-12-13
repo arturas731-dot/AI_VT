@@ -202,6 +202,15 @@ except ImportError:
     from conversation_memory import get_relevant_memories
 
 try:
+    from .conversation_persistence import (
+        persist_conversation_exchange as _persist_conversation_exchange
+    )
+except ImportError:
+    from conversation_persistence import (
+        persist_conversation_exchange as _persist_conversation_exchange
+    )
+
+try:
     from .memory_validation import (
         UPDATE_SIGNAL_PATTERNS,
         UPDATE_STOP_WORDS,
@@ -648,36 +657,15 @@ def answer_question(user_input):
         print(f"\nAI: {answer}\n")
 
         # Persist the original user message and assistant response.
-        if active_conversation_id is not None:
-
-            try:
-                conversation_store.add_exchange(
-                    active_conversation_id,
-                    user_input,
-                    answer
-                )
-
-            except Exception as history_error:
-                print(
-                    f"[Chat history warning] "
-                    f"Could not save conversation: {history_error}"
-                )
-
-            else:
-                # Update the rolling summary when enough messages exist.
-                update_conversation_summary(active_conversation_id)
-
-                # Rebuild context using the summary and original messages.
-                try:
-                    messages[:] = build_conversation_messages(
-                        active_conversation_id
-                    )
-
-                except Exception as context_error:
-                    print(
-                        f"[Chat history warning] "
-                        f"Could not refresh model context: {context_error}"
-                    )
+        _persist_conversation_exchange(
+            active_conversation_id,
+            user_input,
+            answer,
+            conversation_store=conversation_store,
+            update_conversation_summary=update_conversation_summary,
+            build_conversation_messages=build_conversation_messages,
+            messages=messages
+        )
 
         # Speak the response using Pocket TTS.
         try:
