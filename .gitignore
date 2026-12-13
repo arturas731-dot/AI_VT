@@ -17,7 +17,7 @@ env/
 .env
 .env.*
 !.env.example
-AI_VT_FULL_SOURCE.txt
+AI_VT_FULL_SOURCE*.txt
 voice_review.txt
 *.log
 *.tmp
