@@ -1,6 +1,11 @@
 import ollama
 
 try:
+    from .diagnostics import configure_logging, log_error, log_warning
+except ImportError:
+    from diagnostics import configure_logging, log_error, log_warning
+
+try:
     from .file_access import read_file, list_files, search_files
 except ImportError:
     from file_access import read_file, list_files, search_files
@@ -518,6 +523,8 @@ def answer_question(user_input):
         )
 
     except Exception as error:
+        log_error("answer context retrieval", error)
+
         print(
             f"AI Error: Could not retrieve response context: {error}\n"
         )
@@ -597,11 +604,14 @@ def answer_question(user_input):
             speak(answer)
 
         except Exception as voice_error:
+            log_warning("voice output")
+
             print(f"[Voice output warning] {voice_error}")
 
         return True
 
     except Exception as e:
+        log_error("answer processing", e)
 
         print(f"AI Error: {e}\n")
 
@@ -624,6 +634,7 @@ def detect_pc_intent(user_input):
 # ==========================================
 
 if __name__ == "__main__":
+    configure_logging()
     initialize_assistant()
 
     voice_mode = False
