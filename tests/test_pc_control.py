@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-
+import os
+import subprocess
 import src.pc_control as pc_control
 
 
@@ -34,6 +35,36 @@ class PCControlTests(unittest.TestCase):
             self.addCleanup(context.stop)
 
         self.addCleanup(self.temp_dir.cleanup)
+
+    def create_directory_junction_or_skip(self, link_path, target_path):
+        if os.name == "nt":
+            command = (
+                f'mklink /J "{link_path}" "{target_path}"'
+            )
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True
+            )
+
+            if result.returncode != 0:
+                self.skipTest(
+                    f"Could not create directory junction: "
+                    f"{result.stderr or result.stdout}"
+                )
+
+            self.addCleanup(link_path.rmdir)
+        else:
+            try:
+                link_path.symlink_to(
+                    target_path,
+                    target_is_directory=True
+                )
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(str(error))
+
+            self.addCleanup(link_path.unlink)
 
     # APPLICATION MANAGEMENT
 
@@ -95,6 +126,32 @@ class PCControlTests(unittest.TestCase):
             result = pc_control.open_application("Notepad")
 
         self.assertIn("not installed", result)
+
+    def test_open_application_uses_verified_executable_path(self):
+        verified_executable = (
+            r"C:\Windows\System32\notepad.exe"
+        )
+
+        with (
+            patch(
+                "src.pc_control.shutil.which",
+                return_value=verified_executable
+            ) as which,
+            patch("src.pc_control.subprocess.Popen") as popen
+        ):
+            result = pc_control.open_application("notepad")
+
+        self.assertIn("Successfully launched notepad", result)
+
+        which.assert_called_once_with("notepad.exe")
+
+        popen.assert_called_once_with(
+            [verified_executable],
+            shell=False,
+            stdin=pc_control.subprocess.DEVNULL,
+            stdout=pc_control.subprocess.DEVNULL,
+            stderr=pc_control.subprocess.DEVNULL
+        )
 
     def test_list_applications(self):
         with patch(
@@ -200,6 +257,53 @@ class PCControlTests(unittest.TestCase):
         result = pc_control.open_file("../secret.txt")
 
         self.assertIn("not allowed", result)
+
+    def test_open_file_rejects_external_directory_junction(self):
+        outside_dir = self.root / "private"
+        outside_dir.mkdir()
+
+        secret_file = outside_dir / "secret.txt"
+        secret_file.write_text("Private", encoding="utf-8")
+
+        link_path = self.data_dir / "external"
+
+        self.create_directory_junction_or_skip(
+            link_path,
+            outside_dir
+        )
+
+        with patch.object(
+            pc_control.os,
+            "startfile",
+            create=True
+        ) as startfile:
+            result = pc_control.open_file(
+                "data/external/secret.txt"
+            )
+
+        self.assertIn("not allowed", result)
+        startfile.assert_not_called()
+
+    def test_open_folder_rejects_external_directory_junction(self):
+        outside_dir = self.root / "private"
+        outside_dir.mkdir()
+
+        link_path = self.data_dir / "external"
+
+        self.create_directory_junction_or_skip(
+            link_path,
+            outside_dir
+        )
+
+        with patch.object(
+            pc_control.os,
+            "startfile",
+            create=True
+        ) as startfile:
+            result = pc_control.open_folder("data/external")
+
+        self.assertIn("not allowed", result)
+        startfile.assert_not_called()
 
     # SYSTEM INFORMATION
 

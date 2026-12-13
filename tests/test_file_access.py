@@ -7,6 +7,8 @@ import sqlite3
 from contextlib import contextmanager
 import src.file_access as file_access
 import zipfile
+import os
+import subprocess
 
 VALID_EMBEDDING = [1.0] + [0.0] * (
     file_access.EMBEDDING_DIMENSIONS - 1
@@ -50,6 +52,38 @@ class FileAccessTests(unittest.TestCase):
             self.addCleanup(context.stop)
 
         self.addCleanup(self.temp_dir.cleanup)
+
+    def create_directory_link_or_skip(self, link_path, target_path):
+        if os.name == "nt":
+            command = (
+                f'mklink /J "{link_path}" "{target_path}"'
+            )
+
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True
+            )
+
+            if result.returncode != 0:
+                self.skipTest(
+                    f"Could not create directory junction: "
+                    f"{result.stderr or result.stdout}"
+                )
+
+            self.addCleanup(link_path.rmdir)
+
+        else:
+            try:
+                link_path.symlink_to(
+                    target_path,
+                    target_is_directory=True
+                )
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(str(error))
+
+            self.addCleanup(link_path.unlink)
 
     def test_read_supported_text_file(self):
         (self.data_dir / "sample.txt").write_text(
@@ -128,6 +162,56 @@ class FileAccessTests(unittest.TestCase):
         result = file_access.read_file("../outside.txt")
 
         self.assertIn("Access outside approved folders", result)
+
+    def test_read_rejects_symlink_outside_approved_directory(self):
+        outside_dir = self.root / "outside"
+        outside_dir.mkdir()
+
+        outside_file = outside_dir / "secret.txt"
+        outside_file.write_text(
+            "Private information",
+            encoding="utf-8"
+        )
+
+        link_path = self.data_dir / "external"
+
+        self.create_directory_link_or_skip(
+            link_path,
+            outside_dir
+        )
+
+        result = file_access.read_file(
+            "data/external/secret.txt"
+        )
+
+        self.assertIn(
+            "Access outside approved folders",
+            result
+        )
+
+    def test_list_files_ignores_symlink_outside_approved_directory(self):
+        outside_dir = self.root / "outside"
+        outside_dir.mkdir()
+
+        outside_file = outside_dir / "secret.txt"
+        outside_file.write_text(
+            "Private information",
+            encoding="utf-8"
+        )
+
+        link_path = self.data_dir / "external"
+
+        self.create_directory_link_or_skip(
+            link_path,
+            outside_dir
+        )
+
+        result = file_access.list_files()
+
+        self.assertNotIn(
+            str(Path("data") / "external" / "secret.txt"),
+            result
+        )
 
     def test_reject_unsupported_extension(self):
         (self.data_dir / "program.exe").write_text(

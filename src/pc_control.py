@@ -88,13 +88,16 @@ def open_application(name):
         )
 
     command = ALLOWED_APPLICATIONS[name]
+    executable = shutil.which(command[0])
 
-    if not shutil.which(command[0]):
+    if not executable:
         return f"Error: {name} is not installed or not available in PATH."
+
+    launch_command = [executable, *command[1:]]
 
     try:
         subprocess.Popen(
-            command,
+            launch_command,
             shell=False,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
