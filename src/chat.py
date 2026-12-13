@@ -270,6 +270,11 @@ except ImportError:
     )
 
 try:
+    from .answer_generation import generate_answer as _generate_answer
+except ImportError:
+    from answer_generation import generate_answer as _generate_answer
+
+try:
     from .voice_input import listen_once
 except ImportError:
     try:
@@ -611,146 +616,22 @@ def answer_question(user_input):
                 "requirements reconciled."
             )
         else:
-            effective_chars_per_token = load_token_calibration(
-                MODEL,
-                CONTEXT_CHARS_PER_TOKEN
-            )
-            model_messages = fit_messages_to_budget(
+            answer = _generate_answer(
                 messages,
-                max_prompt_tokens=MAX_PROMPT_TOKENS,
-                chars_per_token=effective_chars_per_token,
-                protected_messages=project_evidence_messages
-            )
-
-            # Calculate estimated prompt token usage.
-            estimated_prompt_tokens = sum(
-                estimate_message_tokens(
-                    message,
-                    chars_per_token=effective_chars_per_token
-                )
-                for message in model_messages
-            )
-
-            remaining_prompt_tokens = max(
-                0,
-                MAX_PROMPT_TOKENS - estimated_prompt_tokens
-            )
-
-            # Verify that retrieved project evidence survived context fitting.
-            evidence_in_prompt = (
-                bool(file_context)
-                and any(
-                    message.get("content") == file_context
-                    for message in model_messages
-                )
-            )
-
-            print("\n[Context Usage]")
-            print(
-                f"Estimated prompt: "
-                f"{estimated_prompt_tokens:,} / "
-                f"{MAX_PROMPT_TOKENS:,} tokens"
-            )
-            print(
-                f"Prompt budget remaining: "
-                f"{remaining_prompt_tokens:,} tokens"
-            )
-            print(f"Model context: {MODEL_CONTEXT_TOKENS:,} tokens")
-            print(f"Reserved for response: {MODEL_OUTPUT_TOKENS:,} tokens")
-            print(
-                f"Safety margin: "
-                f"{CONTEXT_SAFETY_MARGIN_TOKENS:,} tokens"
-            )
-
-            if file_context:
-                print(
-                    f"Retrieved project entries: "
-                    f"{file_context.count('File:')}"
-                )
-                print(
-                    f"Project evidence in prompt: "
-                    f"{'YES' if evidence_in_prompt else 'NO'}"
-                )
-            else:
-                print("Project evidence: No files retrieved")
-
-            response = ollama.chat(
+                file_context=file_context,
+                project_evidence_messages=project_evidence_messages,
+                ollama_chat=ollama.chat,
                 model=MODEL,
-                messages=model_messages,
-                options={
-                    "num_ctx": MODEL_CONTEXT_TOKENS,
-                    "num_predict": MODEL_OUTPUT_TOKENS
-                }
+                model_context_tokens=MODEL_CONTEXT_TOKENS,
+                model_output_tokens=MODEL_OUTPUT_TOKENS,
+                context_safety_margin_tokens=CONTEXT_SAFETY_MARGIN_TOKENS,
+                max_prompt_tokens=MAX_PROMPT_TOKENS,
+                context_chars_per_token=CONTEXT_CHARS_PER_TOKEN,
+                load_token_calibration=load_token_calibration,
+                fit_messages_to_budget=fit_messages_to_budget,
+                estimate_message_tokens=estimate_message_tokens,
+                update_token_calibration=update_token_calibration
             )
-
-            # Read actual token counts reported by Ollama.
-            prompt_eval_count = getattr(
-                response, "prompt_eval_count", None
-            )
-            eval_count = getattr(
-                response, "eval_count", None
-            )
-
-            if (
-                isinstance(prompt_eval_count, int)
-                and not isinstance(prompt_eval_count, bool)
-                and prompt_eval_count > 0
-            ):
-                previous_calibration = effective_chars_per_token
-
-                effective_chars_per_token = update_token_calibration(
-                    model_messages,
-                    prompt_eval_count,
-                    MODEL,
-                    effective_chars_per_token
-                )
-
-                print(
-                    f"Token calibration: "
-                    f"{previous_calibration:.2f} -> "
-                    f"{effective_chars_per_token:.2f} characters/token"
-                )
-
-            # Also support dictionary responses used by tests.
-            if isinstance(response, dict):
-                prompt_eval_count = response.get(
-                    "prompt_eval_count",
-                    prompt_eval_count
-                )
-                eval_count = response.get(
-                    "eval_count",
-                    eval_count
-                )
-
-            print("\n[Ollama Token Usage]")
-
-            if prompt_eval_count is not None:
-                print(f"Actual prompt tokens: {prompt_eval_count:,}")
-            else:
-                print("Actual prompt tokens: Unavailable")
-
-            if eval_count is not None:
-                print(f"Actual response tokens: {eval_count:,}")
-            else:
-                print("Actual response tokens: Unavailable")
-
-            if (
-                isinstance(prompt_eval_count, (int, float))
-                and isinstance(eval_count, (int, float))
-            ):
-                remaining_model_context = max(
-                    0,
-                    MODEL_CONTEXT_TOKENS
-                    - int(prompt_eval_count)
-                    - int(eval_count)
-                )
-
-                print(
-                    f"Model context remaining after response: "
-                    f"{remaining_model_context:,} tokens"
-                )
-
-            answer = response["message"]["content"].strip()
 
         if not answer:
             answer = (
