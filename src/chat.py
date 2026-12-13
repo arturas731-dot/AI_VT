@@ -270,6 +270,15 @@ except ImportError:
     )
 
 try:
+    from .assistant_startup import (
+        initialize_assistant as _initialize_assistant
+    )
+except ImportError:
+    from assistant_startup import (
+        initialize_assistant as _initialize_assistant
+    )
+
+try:
     from .answer_context import (
         build_answer_context as _build_answer_context
     )
@@ -422,69 +431,24 @@ def build_conversation_messages(conversation_id):
     )
 
 def initialize_assistant():
-    """Initialize the database and prepare the assistant for startup."""
+    """Compatibility wrapper for assistant initialization."""
 
-    global active_conversation_id, active_conversation_scope
+    def set_active_conversation(conversation_id, conversation_scope):
+        global active_conversation_id, active_conversation_scope
 
-    initialize()
-    conversation_store.initialize()
+        active_conversation_id = conversation_id
+        active_conversation_scope = conversation_scope
 
-    latest = conversation_store.get_latest_conversation()
-
-    if latest:
-        active_conversation_id = latest["id"]
-        active_conversation_scope = latest["scope"]
-
-        messages[:] = build_conversation_messages(
-            active_conversation_id
-        )
-
-        restored_count = len(messages) - 1
-        summary_available = (
-            conversation_store.get_summary(active_conversation_id)
-            is not None
-        )
-
-        summary_status = (
-            "; older summary loaded"
-            if summary_available else ""
-        )
-
-        print(
-            f"[Chat history] Restored conversation "
-            f"#{active_conversation_id} "
-            f"({restored_count} recent messages"
-            f"{summary_status}).\n"
-        )
-
-    else:
-        active_conversation_scope = DEFAULT_CONVERSATION_SCOPE
-
-        active_conversation_id = conversation_store.create_conversation(
-            scope=active_conversation_scope
-        )
-
-        print(
-            f"[Chat history] Started conversation "
-            f"#{active_conversation_id}.\n"
-        )
-
-    print("AI Assistant started!")
-    print(f"Chat model: {MODEL}")
-    print("Memory search: Semantic + Keyword")
-    print("Memory importance: Critical / High / Normal / Low")
-    print("Type /help to see the complete command reference.\n")
-
-    try:
-        updated = backfill_embeddings()
-
-        if updated:
-            print(f"[Memory] Updated {updated} old memories.\n")
-        else:
-            print("[Memory] Existing embeddings are up to date.\n")
-
-    except Exception as e:
-        print(f"[Memory initialization warning] {e}\n")
+    return _initialize_assistant(
+        initialize_memory=initialize,
+        conversation_store=conversation_store,
+        build_conversation_messages=build_conversation_messages,
+        default_conversation_scope=DEFAULT_CONVERSATION_SCOPE,
+        set_active_conversation=set_active_conversation,
+        messages=messages,
+        backfill_embeddings=backfill_embeddings,
+        model=MODEL
+    )
 
 def update_conversation_summary(conversation_id):
     """Compatibility wrapper for conversation summarization."""
