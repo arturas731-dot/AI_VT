@@ -17,17 +17,28 @@ except ImportError:
     from vector_utils import cosine_similarity, is_valid_vector
 
 
-# Project paths
-PROJECT_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_DIR / "data"
-SOURCE_DIR = PROJECT_DIR / "src"
+# Shared access policy
+try:
+    from .access_policy import (
+        PROJECT_DIR,
+        DATA_DIR,
+        SOURCE_DIR,
+        ALLOWED_DIRECTORIES,
+        ALLOWED_FILE_EXTENSIONS,
+        is_path_within_allowed_directories
+    )
+except ImportError:
+    from access_policy import (
+        PROJECT_DIR,
+        DATA_DIR,
+        SOURCE_DIR,
+        ALLOWED_DIRECTORIES,
+        ALLOWED_FILE_EXTENSIONS,
+        is_path_within_allowed_directories
+    )
 
-ALLOWED_DIRECTORIES = {
-    DATA_DIR.resolve(),
-    SOURCE_DIR.resolve()
-}
-
-ALLOWED_EXTENSIONS = {".txt", ".pdf", ".docx", ".py"}
+# Preserve the existing module-level name.
+ALLOWED_EXTENSIONS = ALLOWED_FILE_EXTENSIONS
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 MAX_DOCX_XML_SIZE = 10 * 1024 * 1024  # 10 MB
 
@@ -160,9 +171,9 @@ def read_file(filename):
     file_path = (PROJECT_DIR / filename).resolve()
 
     # Check that the file is inside an approved directory
-    if not any(
-        file_path.is_relative_to(directory)
-        for directory in ALLOWED_DIRECTORIES
+    if not is_path_within_allowed_directories(
+        file_path,
+        ALLOWED_DIRECTORIES
     ):
         return "Error: Access outside approved folders is not allowed."
 
@@ -265,7 +276,10 @@ def list_files():
                 continue
 
             # Do not include symbolic links pointing outside approved folders.
-            if not resolved_file.is_relative_to(resolved_directory):
+            if not is_path_within_allowed_directories(
+                resolved_file,
+                {resolved_directory}
+            ):
                 continue
 
             files.append(

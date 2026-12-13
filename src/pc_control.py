@@ -8,20 +8,24 @@ import psutil
 import platform
 import time
 
-# Approved directories for folder and file access.
-PROJECT_DIR = Path(__file__).resolve().parent.parent
-
-ALLOWED_DIRECTORIES = {
-    (PROJECT_DIR / "data").resolve(),
-    (PROJECT_DIR / "src").resolve()
-}
-
-ALLOWED_FILE_EXTENSIONS = {
-    ".txt",
-    ".pdf",
-    ".docx",
-    ".py"
-}
+try:
+    from .access_policy import (
+        PROJECT_DIR,
+        DATA_DIR,
+        SOURCE_DIR,
+        ALLOWED_DIRECTORIES,
+        ALLOWED_FILE_EXTENSIONS,
+        is_path_within_allowed_directories
+    )
+except ImportError:
+    from access_policy import (
+        PROJECT_DIR,
+        DATA_DIR,
+        SOURCE_DIR,
+        ALLOWED_DIRECTORIES,
+        ALLOWED_FILE_EXTENSIONS,
+        is_path_within_allowed_directories
+    )
 
 # Only applications listed here can be launched.
 ALLOWED_APPLICATIONS = {
@@ -118,9 +122,9 @@ def open_folder(folder_name):
 
     folder_path = (PROJECT_DIR / folder_name).resolve()
 
-    if not any(
-        folder_path == allowed or allowed in folder_path.parents
-        for allowed in ALLOWED_DIRECTORIES
+    if not is_path_within_allowed_directories(
+        folder_path,
+        ALLOWED_DIRECTORIES
     ):
         return "Error: Access to this folder is not allowed."
 
@@ -147,11 +151,10 @@ def open_file(filename):
     file_path = (PROJECT_DIR / filename).resolve()
 
     # Check that the file is inside an approved directory.
-    if not any(
-        file_path == allowed or allowed in file_path.parents
-        for allowed in ALLOWED_DIRECTORIES
+    if not is_path_within_allowed_directories(
+        file_path,
+        ALLOWED_DIRECTORIES
     ):
-
         return "Error: Access to this file is not allowed."
 
     # Check file extension.
