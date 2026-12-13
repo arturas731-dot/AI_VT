@@ -854,6 +854,120 @@ class FileAccessTests(unittest.TestCase):
             0.0
         )
 
+    def test_combine_source_context_respects_shared_budget(self):
+        blocks = [
+            "File: src/first.py\n" + "A" * 4000,
+            "File: src/second.py\n" + "B" * 4000
+        ]
+
+        result = file_access._combine_source_context(
+            blocks,
+            6000
+        )
+
+        self.assertLessEqual(len(result), 6000)
+        self.assertIn("File: src/first.py", result)
+        self.assertIn("File: src/second.py", result)
+        self.assertIn(
+            "Additional source omitted",
+            result
+        )
+
+    def test_exact_filename_search_shares_budget(self):
+        file_access.initialize_file_database()
+
+        filenames = [
+            "src/first.py",
+            "src/second.py"
+        ]
+
+        with file_access.connect() as db:
+            for filename in filenames:
+                db.execute(
+                    """
+                    INSERT INTO documents (filename, file_hash)
+                    VALUES (?, ?)
+                    """,
+                    (filename, "test-hash-" + filename)
+                )
+
+        def mock_extract(filename, content, query):
+            return (
+                f"File: {filename}\n"
+                + "X" * 5000
+            )
+
+        with (
+            patch("src.file_access.index_files"),
+            patch(
+                "src.file_access.read_file",
+                return_value="placeholder"
+            ),
+            patch(
+                "src.file_access._extract_python_file_context",
+                side_effect=mock_extract
+            )
+        ):
+            result = file_access.search_files(
+                "src/first.py src/second.py"
+            )
+
+        self.assertLessEqual(
+            len(result),
+            file_access.MAX_SOURCE_CONTEXT_CHARS
+        )
+        self.assertIn("src/first.py", result)
+        self.assertIn("src/second.py", result)
+
+    def test_semantic_search_shares_budget(self):
+        file_access.initialize_file_database()
+
+        with file_access.connect() as db:
+            for filename, marker in [
+                ("data/first.txt", "A"),
+                ("data/second.txt", "B")
+            ]:
+                cursor = db.execute(
+                    """
+                    INSERT INTO documents (filename, file_hash)
+                    VALUES (?, ?)
+                    """,
+                    (filename, "test-hash-" + filename)
+                )
+
+                db.execute(
+                    """
+                    INSERT INTO document_chunks
+                        (document_id, chunk_index, content, embedding)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        cursor.lastrowid,
+                        0,
+                        "common topic details " + marker * 5000,
+                        json.dumps(VALID_EMBEDDING)
+                    )
+                )
+
+        with (
+            patch("src.file_access.index_files"),
+            patch(
+                "src.file_access.embed_text",
+                return_value=VALID_EMBEDDING
+            )
+        ):
+            result = file_access.search_files(
+                "common topic details",
+                top_k=2
+            )
+
+        self.assertLessEqual(
+            len(result),
+            file_access.MAX_SOURCE_CONTEXT_CHARS
+        )
+        self.assertIn("data/first.txt", result)
+        self.assertIn("data/second.txt", result)
+
     def test_file_index_rejects_wrong_embedding_dimensions(self):
 
         self.assertFalse(

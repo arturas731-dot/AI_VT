@@ -30,6 +30,81 @@ ALLOWED_DIRECTORIES = {
 ALLOWED_EXTENSIONS = {".txt", ".pdf", ".docx", ".py"}
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 
+# Maximum combined source context returned by one search.
+MAX_SOURCE_CONTEXT_CHARS = 6000
+
+SOURCE_CONTEXT_TRUNCATION_MARKER = (
+    "\n[Additional source omitted to fit the shared context budget.]"
+)
+
+
+def _fit_source_context(text, max_chars):
+    """Keep retrieved source text within a character budget."""
+
+    if max_chars <= 0:
+        return ""
+
+    if len(text) <= max_chars:
+        return text
+
+    marker = SOURCE_CONTEXT_TRUNCATION_MARKER
+
+    if max_chars <= len(marker):
+        return marker[:max_chars]
+
+    return (
+        text[:max_chars - len(marker)].rstrip()
+        + marker
+    )
+
+def _combine_source_context(blocks, max_chars):
+    """Combine source blocks while sharing one total character budget."""
+
+    blocks = [
+        block for block in blocks
+        if isinstance(block, str) and block.strip()
+    ]
+
+    if not blocks or max_chars <= 0:
+        return ""
+
+    separator = "\n\n"
+    content_budget = max_chars - (
+        len(separator) * (len(blocks) - 1)
+    )
+
+    if content_budget <= 0:
+        return ""
+
+    allocations = [0] * len(blocks)
+    active = list(range(len(blocks)))
+    remaining = content_budget
+
+    # Distribute available space fairly across the source blocks.
+    while active and remaining > 0:
+        share = max(1, remaining // len(active))
+        next_active = []
+
+        for index in active:
+            needed = len(blocks[index]) - allocations[index]
+            grant = min(share, needed, remaining)
+
+            allocations[index] += grant
+            remaining -= grant
+
+            if allocations[index] < len(blocks[index]):
+                next_active.append(index)
+
+        active = next_active
+
+    fitted_blocks = [
+        _fit_source_context(block, allocation)
+        for block, allocation in zip(blocks, allocations)
+        if allocation > 0
+    ]
+
+    return separator.join(fitted_blocks)
+
 @contextmanager
 def connect():
     """Connect to the database and always close the connection."""
@@ -557,7 +632,10 @@ def search_files(query, top_k=5):
                         )
                     )
 
-            return "\n\n".join(formatted_results)
+            return _combine_source_context(
+                formatted_results,
+                MAX_SOURCE_CONTEXT_CHARS
+            )
 
     query_embedding = embed_text(query)
     results = []
@@ -667,7 +745,10 @@ def search_files(query, top_k=5):
             f"Content: {content}"
         )
 
-    return "\n\n".join(formatted_results)
+    return _combine_source_context(
+        formatted_results,
+        MAX_SOURCE_CONTEXT_CHARS
+    )
 
 def _extract_python_file_context(filename, content, query):
     """Build compact, source-grounded context from a Python file."""
