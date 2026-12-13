@@ -33,6 +33,14 @@ _avatar_process = None
 _command_queue = None
 _status_queue = None
 
+def _reset_avatar_state():
+    global _avatar_process
+    global _command_queue
+    global _status_queue
+
+    _avatar_process = None
+    _command_queue = None
+    _status_queue = None
 
 # ==================================================
 # AVATAR WINDOW — RUNS IN ITS OWN PROCESS
@@ -261,8 +269,10 @@ def start_avatar():
         if _avatar_process.is_alive():
             return True
 
-    context = multiprocessing.get_context("spawn")
+        # Clear references left by an earlier stopped process.
+        _reset_avatar_state()
 
+    context = multiprocessing.get_context("spawn")
     _command_queue = context.Queue()
     _status_queue = context.Queue()
     ready_event = context.Event()
@@ -283,6 +293,7 @@ def start_avatar():
 
     except Exception as error:
         print(f"[Avatar] Could not start: {error}")
+        _reset_avatar_state()
         return False
 
     if not ready_event.wait(timeout=15):
@@ -292,6 +303,7 @@ def start_avatar():
             _avatar_process.terminate()
             _avatar_process.join(timeout=3)
 
+        _reset_avatar_state()
         return False
 
     try:
@@ -299,6 +311,14 @@ def start_avatar():
 
         if status == "error":
             print(f"[Avatar] Startup error: {message}")
+
+            _avatar_process.join(timeout=3)
+
+            if _avatar_process.is_alive():
+                _avatar_process.terminate()
+                _avatar_process.join(timeout=2)
+
+            _reset_avatar_state()
             return False
 
     except queue.Empty:
@@ -306,11 +326,11 @@ def start_avatar():
 
     if not _avatar_process.is_alive():
         print("[Avatar] Process exited unexpectedly.")
+        _reset_avatar_state()
         return False
 
     print("[Avatar] Window started.")
     return True
-
 
 def set_speaking(value):
     """Switch between idle and talking states."""

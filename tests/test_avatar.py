@@ -68,6 +68,11 @@ class AvatarLifecycleTests(unittest.TestCase):
             ready_event
         )
 
+    def assert_avatar_state_reset(self):
+        self.assertIsNone(avatar._avatar_process)
+        self.assertIsNone(avatar._command_queue)
+        self.assertIsNone(avatar._status_queue)
+
     def test_successful_startup(self):
         process = Mock()
         process.is_alive.return_value = True
@@ -124,7 +129,55 @@ class AvatarLifecycleTests(unittest.TestCase):
         result = avatar.start_avatar()
 
         self.assertFalse(result)
+        self.assert_avatar_state_reset()
         ready_event.wait.assert_not_called()
+
+    def test_startup_can_retry_after_process_start_failure(self):
+        failed_process = Mock()
+        failed_process.start.side_effect = RuntimeError(
+            "Process could not start"
+        )
+
+        successful_process = Mock()
+        successful_process.is_alive.return_value = True
+
+        (
+            context,
+            command_queue,
+            status_queue,
+            ready_event
+        ) = self.configure_startup(failed_process)
+
+        retry_command_queue = Mock()
+        retry_status_queue = Mock()
+        retry_status_queue.get_nowait.side_effect = queue.Empty
+
+        retry_ready_event = Mock()
+        retry_ready_event.wait.return_value = True
+
+        context.Process.side_effect = [
+            failed_process,
+            successful_process
+        ]
+        context.Queue.side_effect = [
+            command_queue,
+            status_queue,
+            retry_command_queue,
+            retry_status_queue
+        ]
+        context.Event.side_effect = [
+            ready_event,
+            retry_ready_event
+        ]
+
+        self.assertFalse(avatar.start_avatar())
+        self.assert_avatar_state_reset()
+
+        self.assertTrue(avatar.start_avatar())
+
+        self.assertEqual(context.Process.call_count, 2)
+        self.assertIs(avatar._avatar_process, successful_process)
+        self.assertIs(avatar._command_queue, retry_command_queue)
 
     def test_startup_timeout_terminates_process(self):
         process = Mock()
@@ -138,6 +191,7 @@ class AvatarLifecycleTests(unittest.TestCase):
         result = avatar.start_avatar()
 
         self.assertFalse(result)
+        self.assert_avatar_state_reset()
         ready_event.wait.assert_called_once_with(timeout=15)
         process.terminate.assert_called_once()
         process.join.assert_called_once_with(timeout=3)
@@ -154,6 +208,7 @@ class AvatarLifecycleTests(unittest.TestCase):
         result = avatar.start_avatar()
 
         self.assertFalse(result)
+        self.assert_avatar_state_reset()
         ready_event.wait.assert_called_once_with(timeout=15)
 
     def test_exited_process_during_startup_returns_false(self):
@@ -165,6 +220,7 @@ class AvatarLifecycleTests(unittest.TestCase):
         result = avatar.start_avatar()
 
         self.assertFalse(result)
+        self.assert_avatar_state_reset()
 
     def test_set_speaking_sends_boolean_commands(self):
         process = Mock()
