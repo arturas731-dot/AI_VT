@@ -65,6 +65,12 @@ class AssistantWorker(QThread):
             elif self.operation == "delete_conversation":
                 self._delete_conversation()
 
+            elif self.operation == "edit_latest":
+                self._edit_latest_exchange()
+
+            elif self.operation == "regenerate_latest":
+                self._regenerate_latest_exchange()
+
             else:
                 self.failed.emit("Unknown assistant operation.")
 
@@ -437,7 +443,7 @@ class AssistantWorker(QThread):
         )
 
         if success and response:
-            self.response_ready.emit(response[0])
+            self._emit_active_conversation()
 
             self._update_generated_conversation_title()
             self._emit_conversation_list()
@@ -446,3 +452,57 @@ class AssistantWorker(QThread):
                 "I couldn't complete that request. "
                 "Please check the local model and logs."
             )
+
+    def _edit_latest_exchange(self):
+        """Replace the latest user message and regenerate its answer."""
+
+        self._replace_latest_exchange(self.message)
+
+    def _regenerate_latest_exchange(self):
+        """Regenerate the answer to the latest user message."""
+
+        if self.conversation_id is None:
+            raise ValueError("No conversation ID was provided.")
+
+        exchange = assistant_chat.conversation_store.get_latest_exchange(
+            self.conversation_id
+        )
+
+        if exchange is None:
+            raise ValueError("No complete exchange is available.")
+
+        self._replace_latest_exchange(
+            exchange["user"]["content"]
+        )
+
+    def _replace_latest_exchange(self, user_message):
+        """Generate and save a replacement for the latest exchange."""
+
+        if (
+            self.conversation_id is None
+            or self.conversation_id != assistant_chat.active_conversation_id
+        ):
+            raise ValueError("The active conversation has changed.")
+
+        if not isinstance(user_message, str) or not user_message.strip():
+            raise ValueError("The edited message cannot be empty.")
+
+        response = []
+
+        success = assistant_chat.answer_question(
+            user_message.strip(),
+            print_response=False,
+            speak_response=False,
+            on_response=response.append,
+            replace_latest_exchange=True
+        )
+
+        if not success or not response:
+            self.failed.emit(
+                "Could not replace the latest exchange. "
+                "The original conversation has been preserved."
+            )
+            return
+
+        self._update_generated_conversation_title()
+        self._emit_active_conversation()

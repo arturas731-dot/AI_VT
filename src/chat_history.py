@@ -277,6 +277,122 @@ class ChatHistory:
 
             return dict(row) if row else None
 
+
+    def get_latest_exchange(self, conversation_id):
+        """Return the latest complete user/assistant exchange."""
+
+        with self._connection() as db:
+            self._check_conversation(db, conversation_id)
+
+            rows = db.execute("""
+                SELECT id, role, content
+                FROM conversation_messages
+                WHERE conversation_id = ?
+                ORDER BY id DESC
+                LIMIT 2
+            """, (conversation_id,)).fetchall()
+
+            if len(rows) != 2:
+                return None
+
+            user_message, assistant_message = reversed(rows)
+
+            if (
+                user_message["role"] != "user"
+                or assistant_message["role"] != "assistant"
+            ):
+                return None
+
+            return {
+                "user": dict(user_message),
+                "assistant": dict(assistant_message)
+            }
+
+    def replace_latest_exchange(
+        self,
+        conversation_id,
+        user_message,
+        assistant_message
+    ):
+        """Replace the latest complete exchange without adding new rows."""
+
+        self._validate_message("user", user_message)
+        self._validate_message("assistant", assistant_message)
+
+        with self._connection() as db:
+            self._check_conversation(db, conversation_id)
+
+            rows = db.execute("""
+                SELECT id, role
+                FROM conversation_messages
+                WHERE conversation_id = ?
+                ORDER BY id DESC
+                LIMIT 2
+            """, (conversation_id,)).fetchall()
+
+            if len(rows) != 2:
+                raise ValueError(
+                    "No complete user/assistant exchange exists."
+                )
+
+            user_row, assistant_row = reversed(rows)
+
+            if (
+                user_row["role"] != "user"
+                or assistant_row["role"] != "assistant"
+            ):
+                raise ValueError(
+                    "The latest messages are not a complete exchange."
+                )
+
+            # Remove a summary if it includes the exchange being replaced.
+            summary = db.execute("""
+                SELECT through_message_id
+                FROM conversation_summaries
+                WHERE conversation_id = ?
+            """, (conversation_id,)).fetchone()
+
+            if (
+                summary is not None
+                and summary["through_message_id"] >= user_row["id"]
+            ):
+                db.execute("""
+                    DELETE FROM conversation_summaries
+                    WHERE conversation_id = ?
+                """, (conversation_id,))
+
+            db.execute("""
+                UPDATE conversation_messages
+                SET content = ?
+                WHERE id = ? AND conversation_id = ?
+            """, (
+                user_message,
+                user_row["id"],
+                conversation_id
+            ))
+
+            db.execute("""
+                UPDATE conversation_messages
+                SET content = ?
+                WHERE id = ? AND conversation_id = ?
+            """, (
+                assistant_message,
+                assistant_row["id"],
+                conversation_id
+            ))
+
+            db.execute("""
+                UPDATE conversations
+                SET updated_at = STRFTIME('%Y-%m-%d %H:%M:%f', 'now')
+                WHERE id = ?
+            """, (conversation_id,))
+
+            return {
+                "user_id": user_row["id"],
+                "assistant_id": assistant_row["id"]
+            }
+
+
     def add_message(self, conversation_id, role, content):
         """Save one message to a conversation."""
 

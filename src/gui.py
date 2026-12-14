@@ -556,7 +556,8 @@ class ChatWindow(QMainWindow):
 
 
 
-    def _add_message(self, role, content):
+
+    def _add_message(self, role, content, is_latest_exchange=False):
         row = QWidget()
         row.setSizePolicy(
             QSizePolicy.Expanding,
@@ -568,13 +569,51 @@ class ChatWindow(QMainWindow):
         row_layout.setSpacing(0)
 
         if role == "user":
-            # Keep user messages in the existing right-aligned bubbles.
             bubble = QFrame()
             bubble.setObjectName("userBubble")
             bubble.setMaximumWidth(700)
 
             bubble_layout = QVBoxLayout(bubble)
             bubble_layout.setContentsMargins(8, 5, 8, 5)
+
+            # Add a small copy button above the user message.
+            header = QHBoxLayout()
+            header.addStretch()
+
+            copy_button = QPushButton("Copy")
+            copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            copy_button.setStyleSheet("""
+                QPushButton {
+                    color: #cccccc;
+                    background-color: transparent;
+                    border: 1px solid #444444;
+                    border-radius: 5px;
+                    padding: 3px 8px;
+                    font-size: 10px;
+                }
+
+                QPushButton:hover {
+                    background-color: #454545;
+                }
+            """)
+
+            copy_button.clicked.connect(
+                lambda checked=False, text=content, button=copy_button:
+                    self._copy_user_message(text, button)
+            )
+
+            if is_latest_exchange:
+                edit_button = QPushButton("Edit")
+                edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
+                edit_button.setStyleSheet(copy_button.styleSheet())
+                edit_button.clicked.connect(
+                    lambda checked=False, text=content:
+                        self.edit_latest_message(text)
+                )
+                header.addWidget(edit_button)
+
+            header.addWidget(copy_button)
+            bubble_layout.addLayout(header)
 
             message = QLabel(content)
             message.setObjectName("messageText")
@@ -590,15 +629,49 @@ class ChatWindow(QMainWindow):
             row_layout.addWidget(bubble, 0, Qt.AlignRight)
 
         else:
-            # Render assistant responses using Markdown and code blocks.
-            message_widget = MarkdownMessageWidget(content)
+            assistant_container = QWidget()
+            assistant_layout = QVBoxLayout(assistant_container)
+            assistant_layout.setContentsMargins(0, 0, 0, 0)
+            assistant_layout.setSpacing(5)
 
+            if is_latest_exchange:
+                action_row = QHBoxLayout()
+
+                regenerate_button = QPushButton("Regenerate")
+                regenerate_button.setCursor(
+                    Qt.CursorShape.PointingHandCursor
+                )
+                regenerate_button.setStyleSheet("""
+                    QPushButton {
+                        color: #cccccc;
+                        background-color: transparent;
+                        border: 1px solid #444444;
+                        border-radius: 5px;
+                        padding: 3px 8px;
+                        font-size: 10px;
+                    }
+
+                    QPushButton:hover {
+                        background-color: #454545;
+                    }
+                """)
+
+                regenerate_button.clicked.connect(
+                    self.regenerate_latest_message
+                )
+
+                action_row.addWidget(regenerate_button)
+                action_row.addStretch()
+                assistant_layout.addLayout(action_row)
+
+            message_widget = MarkdownMessageWidget(content)
             message_widget.setSizePolicy(
                 QSizePolicy.Expanding,
                 QSizePolicy.Minimum
             )
 
-            row_layout.addWidget(message_widget, 1)
+            assistant_layout.addWidget(message_widget)
+            row_layout.addWidget(assistant_container, 1)
 
         self.chat_layout.insertWidget(
             self.chat_layout.count() - 1,
@@ -610,6 +683,78 @@ class ChatWindow(QMainWindow):
             lambda: self.chat_scroll.verticalScrollBar().setValue(
                 self.chat_scroll.verticalScrollBar().maximum()
             )
+        )
+
+    def _copy_user_message(self, content, button):
+        """Copy the original user message to the clipboard."""
+
+        QApplication.clipboard().setText(content)
+
+        button.setText("Copied!")
+
+        QTimer.singleShot(
+            1500,
+            lambda: button.setText("Copy")
+        )
+
+    def edit_latest_message(self, content):
+        edited_message, accepted = QInputDialog.getMultiLineText(
+            self,
+            "Edit message",
+            "Edit your latest message:",
+            content
+        )
+
+        if not accepted:
+            return
+
+        edited_message = edited_message.strip()
+
+        if not edited_message:
+            QMessageBox.warning(
+                self,
+                "Empty message",
+                "The edited message cannot be empty."
+            )
+            return
+
+        if edited_message == content:
+            return
+
+        self._start_exchange_action(
+            "edit_latest",
+            edited_message,
+            "Updating your message..."
+        )
+
+    def regenerate_latest_message(self):
+        self._start_exchange_action(
+            "regenerate_latest",
+            None,
+            "Regenerating response..."
+        )
+
+    def _start_exchange_action(self, operation, message, status):
+        if (
+            not self.initialized
+            or self.busy
+            or self.conversation_id is None
+        ):
+            return
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.send_button.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+        self.scope_selector.setEnabled(False)
+        self.history_list.setEnabled(False)
+
+        self.status_label.setText(status)
+
+        self._start_worker(
+            operation,
+            message=message,
+            conversation_id=self.conversation_id
         )
 
     def _start_worker(
@@ -680,19 +825,6 @@ class ChatWindow(QMainWindow):
         self.new_chat_button.setEnabled(True)
         self.scope_selector.setEnabled(True)
         self.history_list.setEnabled(True)
-        self._update_send_button()
-
-        self._clear_chat()
-
-        if history:
-            for item in history:
-                if item["role"] in ("user", "assistant"):
-                    self._add_message(
-                        item["role"],
-                        item["content"]
-                    )
-        else:
-            self._show_welcome()
 
         self._update_send_button()
 
@@ -895,11 +1027,24 @@ class ChatWindow(QMainWindow):
         self._clear_chat()
 
         if history:
-            for item in history:
+            latest_exchange_start = None
+
+            if (
+                len(history) >= 2
+                and history[-2]["role"] == "user"
+                and history[-1]["role"] == "assistant"
+            ):
+                latest_exchange_start = len(history) - 2
+
+            for index, item in enumerate(history):
                 if item["role"] in ("user", "assistant"):
                     self._add_message(
                         item["role"],
-                        item["content"]
+                        item["content"],
+                        is_latest_exchange=(
+                            latest_exchange_start is not None
+                            and index >= latest_exchange_start
+                        )
                     )
         else:
             self._show_welcome()

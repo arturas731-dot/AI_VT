@@ -12,7 +12,8 @@ def build_answer_context(
     get_relevant_memories,
     search_files,
     find_relevant_unresolved_conflict,
-    memories_with_importance
+    memories_with_importance,
+    excluded_message_ids=None
 ):
     """Retrieve relevant information and build the current user context."""
 
@@ -59,6 +60,16 @@ def build_answer_context(
                 f"{retrieval_error}"
             )
             original_messages = []
+
+        # Exclude messages that are currently being replaced.
+        if excluded_message_ids:
+            excluded_ids = set(excluded_message_ids)
+
+            original_messages = [
+                item
+                for item in original_messages
+                if item.get("message_id") not in excluded_ids
+            ]
 
         unresolved_conflict = find_relevant_unresolved_conflict(
             user_input,

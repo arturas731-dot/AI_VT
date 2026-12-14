@@ -881,5 +881,137 @@ class ChatHistoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.history.delete_conversation(999999)
 
+
+    def test_get_latest_exchange(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "Original question",
+            "Original answer"
+        )
+
+        exchange = self.history.get_latest_exchange(conversation_id)
+
+        self.assertEqual(
+            exchange["user"]["role"],
+            "user"
+        )
+        self.assertEqual(
+            exchange["user"]["content"],
+            "Original question"
+        )
+        self.assertEqual(
+            exchange["assistant"]["role"],
+            "assistant"
+        )
+        self.assertEqual(
+            exchange["assistant"]["content"],
+            "Original answer"
+        )
+
+    def test_get_latest_exchange_returns_none_when_empty(self):
+        conversation_id = self.history.create_conversation()
+
+        self.assertIsNone(
+            self.history.get_latest_exchange(conversation_id)
+        )
+
+    def test_get_latest_exchange_returns_none_for_incomplete_exchange(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_message(
+            conversation_id,
+            "user",
+            "Question without an answer"
+        )
+
+        self.assertIsNone(
+            self.history.get_latest_exchange(conversation_id)
+        )
+
+    def test_replace_latest_exchange_preserves_message_ids(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "Original question",
+            "Original answer"
+        )
+
+        before = self.history.get_latest_exchange(conversation_id)
+
+        result = self.history.replace_latest_exchange(
+            conversation_id,
+            "Edited question",
+            "Regenerated answer"
+        )
+
+        after = self.history.get_latest_exchange(conversation_id)
+
+        self.assertEqual(result["user_id"], before["user"]["id"])
+        self.assertEqual(
+            result["assistant_id"],
+            before["assistant"]["id"]
+        )
+
+        self.assertEqual(
+            after["user"]["content"],
+            "Edited question"
+        )
+        self.assertEqual(
+            after["assistant"]["content"],
+            "Regenerated answer"
+        )
+
+        self.assertEqual(
+            len(self.history.load_messages(conversation_id)),
+            2
+        )
+
+    def test_replace_latest_exchange_invalidates_stale_summary(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "Original question",
+            "Original answer"
+        )
+
+        exchange = self.history.get_latest_exchange(conversation_id)
+
+        self.history.save_summary(
+            conversation_id,
+            "Summary containing the original exchange.",
+            exchange["assistant"]["id"]
+        )
+
+        self.history.replace_latest_exchange(
+            conversation_id,
+            "Edited question",
+            "New answer"
+        )
+
+        self.assertIsNone(
+            self.history.get_summary(conversation_id)
+        )
+
+    def test_replace_latest_exchange_rejects_incomplete_exchange(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_message(
+            conversation_id,
+            "user",
+            "Incomplete question"
+        )
+
+        with self.assertRaises(ValueError):
+            self.history.replace_latest_exchange(
+                conversation_id,
+                "Edited question",
+                "New answer"
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

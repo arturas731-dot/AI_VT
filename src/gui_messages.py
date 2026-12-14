@@ -132,7 +132,11 @@ class MarkdownTextBrowser(QTextBrowser):
     def __init__(self, markdown, parent=None):
         super().__init__(parent)
 
-        self._height_update_pending = False
+        self._height_update_timer = QTimer(self)
+        self._height_update_timer.setSingleShot(True)
+        self._height_update_timer.timeout.connect(
+            self._update_height
+        )
 
         self.setReadOnly(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -225,7 +229,7 @@ class MarkdownTextBrowser(QTextBrowser):
             self._schedule_height_update
         )
 
-        QTimer.singleShot(0, self._update_height)
+        self._schedule_height_update()
 
     def _open_external_link(self, url):
         """Open web links only; do not open local files or other schemes."""
@@ -234,19 +238,10 @@ class MarkdownTextBrowser(QTextBrowser):
             QDesktopServices.openUrl(url)
 
     def _schedule_height_update(self):
-        if self._height_update_pending:
-            return
-
-        self._height_update_pending = True
-
-        QTimer.singleShot(
-            0,
-            self._update_height
-        )
+        if not self._height_update_timer.isActive():
+            self._height_update_timer.start(0)
 
     def _update_height(self):
-        self._height_update_pending = False
-
         width = max(1, self.viewport().width())
         self.document().setTextWidth(width)
 

@@ -399,7 +399,10 @@ def handle_file_command(user_input):
 # Holds a possible memory correction until the user confirms it.
 pending_memory_update = None
 
-def build_conversation_messages(conversation_id):
+def build_conversation_messages(
+    conversation_id,
+    before_message_id=None
+):
     """Compatibility wrapper for conversation context construction."""
 
     return _build_conversation_messages(
@@ -410,7 +413,8 @@ def build_conversation_messages(conversation_id):
         context_chars_per_token=CONTEXT_CHARS_PER_TOKEN,
         max_prompt_tokens=MAX_PROMPT_TOKENS,
         load_token_calibration=load_token_calibration,
-        fit_messages_to_budget=fit_messages_to_budget
+        fit_messages_to_budget=fit_messages_to_budget,
+        before_message_id=before_message_id
     )
 
 def initialize_assistant():
@@ -507,12 +511,51 @@ def answer_question(
     *,
     print_response=True,
     speak_response=True,
-    on_response=None
+    on_response=None,
+    replace_latest_exchange=False
 ):
     """
     Generate an answer using conversation history,
     current long-term memories and historical memories.
     """
+
+    replacement = None
+    previous_messages = None
+    excluded_message_ids = None
+
+    if replace_latest_exchange:
+        if active_conversation_id is None:
+            print("AI Error: No active conversation to replace.")
+            return False
+
+        replacement = conversation_store.get_latest_exchange(
+            active_conversation_id
+        )
+
+        if replacement is None:
+            print("AI Error: No complete exchange is available to replace.")
+            return False
+
+        previous_messages = [
+            dict(item) for item in messages
+        ]
+
+        excluded_message_ids = (
+            replacement["user"]["id"],
+            replacement["assistant"]["id"]
+        )
+
+        try:
+            messages[:] = build_conversation_messages(
+                active_conversation_id,
+                before_message_id=replacement["user"]["id"]
+            )
+
+        except Exception as error:
+            messages[:] = previous_messages
+            log_error("replacement context preparation", error)
+            print("AI Error: Could not prepare replacement context.")
+            return False
 
     try:
         context = _build_answer_context(
@@ -525,7 +568,8 @@ def answer_question(
             get_relevant_memories=get_relevant_memories,
             search_files=search_files,
             find_relevant_unresolved_conflict=find_relevant_unresolved_conflict,
-            memories_with_importance=memories_with_importance
+            memories_with_importance=memories_with_importance,
+            excluded_message_ids=excluded_message_ids,
         )
 
     except Exception as error:
@@ -534,6 +578,8 @@ def answer_question(
         print(
             f"AI Error: Could not retrieve response context: {error}\n"
         )
+        if previous_messages is not None:
+            messages[:] = previous_messages
         return False
 
     current_message = context["current_message"]
@@ -590,22 +636,52 @@ def answer_question(
         if print_response:
             print(f"\nAI: {answer}\n")
 
+        # Persist either a new exchange or replace the existing one.
+        if replace_latest_exchange:
+            try:
+                conversation_store.replace_latest_exchange(
+                    active_conversation_id,
+                    user_input,
+                    answer
+                )
+
+            except Exception:
+                raise
+
+            # Refresh the summary, but don't undo a successful replacement
+            # if summarization encounters a problem.
+            try:
+                update_conversation_summary(
+                    active_conversation_id
+                )
+            except Exception:
+                log_warning("replacement conversation summary")
+
+            # Rebuild the in-memory context from the updated database.
+            try:
+                messages[:] = build_conversation_messages(
+                    active_conversation_id
+                )
+            except Exception:
+                log_warning("replacement conversation context refresh")
+
+        else:
+            _persist_conversation_exchange(
+                active_conversation_id,
+                user_input,
+                answer,
+                conversation_store=conversation_store,
+                update_conversation_summary=update_conversation_summary,
+                build_conversation_messages=build_conversation_messages,
+                messages=messages
+            )
+
         if on_response is not None:
             try:
                 on_response(answer)
             except Exception:
                 log_warning("response callback")
 
-        # Persist the original user message and assistant response.
-        _persist_conversation_exchange(
-            active_conversation_id,
-            user_input,
-            answer,
-            conversation_store=conversation_store,
-            update_conversation_summary=update_conversation_summary,
-            build_conversation_messages=build_conversation_messages,
-            messages=messages
-        )
 
         # Speak the response using Pocket TTS.
         if speak_response:
@@ -629,7 +705,10 @@ def answer_question(
 
         print(f"AI Error: {e}\n")
 
-        if messages and messages[-1]["role"] == "user":
+        if previous_messages is not None:
+            messages[:] = previous_messages
+
+        elif messages and messages[-1]["role"] == "user":
             messages.pop()
 
         return False
