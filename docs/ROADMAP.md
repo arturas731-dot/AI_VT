@@ -21,6 +21,32 @@ The project should eventually combine:
 - User approval for consequential PC actions and code modifications.
 - Protect personal data and existing project files.
 
+## Implementation order and priorities
+
+The phase numbers describe project features, not necessarily the order
+in which they will be developed.
+
+The planned implementation order is:
+
+1. Complete Phase 1 — Core assistant foundation.
+2. Complete Phase 2 — Architecture stabilization and reliability.
+3. Complete Phase 3 — Advanced text chat GUI.
+4. Prioritize Phase 7 — Advanced programming assistant and controlled
+   self-development.
+5. Use the programming assistant to help implement the remaining work
+   in Phases 4, 5 and 6.
+
+The goal is to develop an assistant capable of understanding its own
+codebase, planning changes, modifying approved files, creating tests,
+running checks and presenting its work for human review.
+
+Development tasks will be delegated incrementally. The assistant must
+demonstrate reliability on small, controlled tasks before being trusted
+with more complex implementation work.
+
+All code changes require user oversight. Git checkpoints, testing,
+review and rollback must remain part of the development process.
+
 ---
 
 # Phase 1 — Core assistant foundation
@@ -133,7 +159,7 @@ The existing assistant architecture and core workflows have been reviewed and te
 
 # Phase 3 — Advanced text chat GUI
 
-**Status: In progress — basic GUI implemented, usability improvements underway**
+**Status: In progress — conversation management and message rendering implemented; further usability improvements underway**
 
 Develop a polished Windows desktop chat interface inspired by ChatGPT, while retaining the local-first architecture and reusing the existing assistant functionality.
 
@@ -161,36 +187,37 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 
 ### 3.2 — Conversation management and sidebar improvements
 
-- [ ] Add a delete button or context menu for individual conversations.
-- [ ] Require confirmation before deleting a conversation.
-- [ ] Add the ability to rename conversations manually.
-- [ ] Improve automatic conversation titles generated from the first user message.
-- [ ] Prevent long conversation titles from overflowing the sidebar.
-- [ ] Truncate long titles visually while keeping the full title available in a tooltip.
-- [ ] Improve conversation spacing, selection and navigation.
+- [x] Add a context menu for individual conversations.
+- [x] Require confirmation before deleting a conversation.
+- [x] Add the ability to rename conversations manually.
+- [x] Generate conversation titles automatically.
+- [x] Prevent long conversation titles from overflowing the sidebar.
+- [x] Truncate long titles visually while keeping the full title available in a tooltip.
+- [x] Improve conversation selection and navigation.
+- [x] Improve the appearance of the sidebar and its controls.
 - [ ] Add conversation search.
-- [ ] Improve the appearance of the sidebar and its controls.
 
 ### 3.3 — ChatGPT-style message formatting
 
-- [ ] Introduce Markdown rendering for assistant responses.
-- [ ] Render headings, paragraphs, lists, links and tables correctly.
-- [ ] Display fenced code blocks as separate formatted components.
-- [ ] Add syntax highlighting for supported programming languages.
-- [ ] Add a copy-code button to individual code blocks.
-- [ ] Add a copy-response button.
-- [ ] Improve formatting of long technical explanations.
-- [ ] Preserve readable formatting when restoring previous conversations.
-- [ ] Ensure code and user-provided text are displayed safely and never executed.
+- [x] Introduce Markdown rendering for assistant responses.
+- [x] Render headings, paragraphs, lists, links and tables.
+- [x] Display fenced code blocks as separate formatted components.
+- [x] Add syntax highlighting for supported programming languages.
+- [x] Add a copy-code button to individual code blocks.
+- [x] Add a copy-response button.
+- [x] Improve formatting of technical explanations.
+- [x] Preserve readable formatting when restoring previous conversations.
+- [x] Ensure code and user-provided text are displayed safely and never executed.
 
 ### 3.4 — Message interaction
 
-- [ ] Add contextual actions to assistant messages.
-- [ ] Allow users to copy complete messages.
-- [ ] Allow users to regenerate an assistant response.
-- [ ] Allow users to edit and resend previous user messages.
-- [ ] Improve the visual distinction between user messages, assistant responses and system status messages.
-- [ ] Improve handling of errors and cancelled requests.
+- [x] Add actions for the latest conversation exchange.
+- [x] Allow users to copy complete user and assistant messages.
+- [x] Allow users to regenerate the latest assistant response.
+- [x] Allow users to edit and resend the latest user message.
+- [x] Improve the visual distinction between user messages and assistant responses.
+- [x] Display errors visibly.
+- [ ] Implement safe generation cancellation and cancelled-request handling.
 
 ### 3.5 — Composer and keyboard improvements
 
@@ -205,9 +232,10 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 
 - [ ] Investigate Ollama streaming support for progressively displaying responses.
 - [ ] Add a Stop button if generation can be safely cancelled.
-- [ ] Add a Regenerate action that preserves conversation consistency.
-- [ ] Ensure interrupted or failed generations do not corrupt conversation history.
-- [ ] Keep the interface responsive throughout model inference.
+- [x] Implement Regenerate with conversation-history consistency.
+- [x] Protect Edit and Regenerate against overwriting a newer conversation exchange.
+- [x] Ensure failed Edit and Regenerate operations preserve the original exchange.
+- [x] Keep the interface responsive throughout model inference.
 
 ### 3.7 — Visual and interaction polish
 
@@ -221,16 +249,16 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 
 ### 3.8 — Quality assurance
 
-- [ ] Add focused tests for new GUI and conversation-management behavior.
-- [ ] Test conversation deletion and database consistency.
-- [ ] Test conversation renaming and title display.
-- [ ] Test Markdown and code rendering with multiple programming languages.
-- [ ] Test restored conversations containing formatted messages.
-- [ ] Test long messages, large code blocks and tables.
+- [ ] Add dedicated automated tests for GUI widgets and interactions.
+- [x] Test conversation deletion and database consistency.
+- [x] Test conversation renaming and title handling.
+- [ ] Add automated tests for Markdown and code rendering.
+- [x] Manually verify restored conversations and message actions.
+- [ ] Test long messages, large code blocks and tables systematically.
 - [ ] Test keyboard shortcuts and composer behavior.
-- [ ] Test cancellation and streaming where implemented.
-- [ ] Run the complete test suite.
-- [ ] Verify that existing terminal functionality remains unaffected.
+- [ ] Test cancellation and streaming when implemented.
+- [x] Run the complete test suite.
+- [x] Verify existing assistant functionality remains intact through regression testing.
 
 **Completion criteria:** The user can comfortably use the desktop GUI as the primary text-chat interface. Conversations can be managed conveniently, long titles fit the sidebar, and technical answers display with readable Markdown and properly formatted code blocks. Existing memory, file, PC-control, scope and conversation functionality remains intact.
 

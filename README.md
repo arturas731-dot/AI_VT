@@ -29,12 +29,13 @@ Implemented:
 - Unit tests and Ollama integration tests.
 - A PySide6 desktop chat interface with conversation history, scope selection,
   background processing and PC-action confirmation dialogs.
+- Conversation creation, switching, renaming, deletion and generated titles.
+- Markdown rendering, syntax-highlighted code blocks and copy controls.
+- Editing the latest user message and regenerating the latest assistant response.
 
 Not yet implemented:
 
-- Advanced Markdown rendering and syntax-highlighted code blocks in the GUI.
-- GUI conversation search, renaming and deletion.
-- Message actions such as copying, editing and regenerating responses.
+- Conversation search in the GUI.
 - Streaming responses and safe generation cancellation.
 - Local file attachments and drag-and-drop support in the GUI.
 - Wake-word detection.
@@ -61,20 +62,23 @@ Known current limitations:
 - The assistant does not automatically obtain administrator privileges.
   Windows may restrict interaction with applications running at a higher
   privilege level.
-- The desktop GUI currently displays assistant responses as plain text.
-  Rich Markdown and syntax-highlighted code rendering are planned.
 - Conversation titles are generated from the first user message and limited
-  to 60 characters. Long titles need improved sidebar handling.
-- GUI conversation renaming, deletion and search are not yet implemented.
-- The GUI currently uses non-streaming model responses.
+  to 60 characters. Long sidebar titles are visually truncated, with the
+  full title available in a tooltip.
+- Conversation search and streaming responses are not yet implemented in
+  the desktop GUI.
+- The GUI currently displays completed responses rather than progressively
+  streaming generated text.
 
 ## Development roadmap
 
 Development is organized into several phases:
 
+After completing Phase 3, Phase 7 becomes the next priority, ahead of Phases 4–6.
+
 1. Core assistant foundation — completed.
 2. Architecture stabilization and reliability.
-3. Basic text chat GUI.
+3. Advanced text chat GUI.
 4. Better voice interaction.
 5. VTuber avatar improvements.
 6. Advanced desktop interface.
@@ -169,6 +173,7 @@ Alternatively: activate the Conda environment, then run:
 
 ```powershell
 python -m src.gui
+```
 
 ## Commands
 

@@ -944,7 +944,9 @@ class ChatHistoryTests(unittest.TestCase):
         result = self.history.replace_latest_exchange(
             conversation_id,
             "Edited question",
-            "Regenerated answer"
+            "Regenerated answer",
+            expected_user_message_id=before["user"]["id"],
+            expected_assistant_message_id=before["assistant"]["id"]
         )
 
         after = self.history.get_latest_exchange(conversation_id)
@@ -989,7 +991,9 @@ class ChatHistoryTests(unittest.TestCase):
         self.history.replace_latest_exchange(
             conversation_id,
             "Edited question",
-            "New answer"
+            "New answer",
+            expected_user_message_id=exchange["user"]["id"],
+            expected_assistant_message_id=exchange["assistant"]["id"]
         )
 
         self.assertIsNone(
@@ -1009,9 +1013,47 @@ class ChatHistoryTests(unittest.TestCase):
             self.history.replace_latest_exchange(
                 conversation_id,
                 "Edited question",
-                "New answer"
+                "New answer",
+                expected_user_message_id=1,
+                expected_assistant_message_id=2
             )
 
+    def test_replace_latest_exchange_rejects_stale_message_ids(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "Original question",
+            "Original answer"
+        )
+
+        original_exchange = self.history.get_latest_exchange(
+            conversation_id
+        )
+
+        # Simulate another operation adding a newer exchange.
+        self.history.add_exchange(
+            conversation_id,
+            "Newer question",
+            "Newer answer"
+        )
+
+        history_before = self.history.load_messages(conversation_id)
+
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.history.replace_latest_exchange(
+                conversation_id,
+                "Edited original question",
+                "Replacement answer",
+                expected_user_message_id=original_exchange["user"]["id"],
+                expected_assistant_message_id=original_exchange["assistant"]["id"]
+            )
+
+        # Nothing in the database should have been overwritten.
+        self.assertEqual(
+            self.history.load_messages(conversation_id),
+            history_before
+        )
 
 if __name__ == "__main__":
     unittest.main()

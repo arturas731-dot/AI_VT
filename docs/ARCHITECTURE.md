@@ -149,14 +149,19 @@ The 2D avatar uses a transparent PySide6 window with predefined idle, talking an
 
 ### Desktop chat GUI
 
-The desktop interface is implemented using PySide6 and consists primarily of two modules.
+The desktop interface is implemented using PySide6 and separates presentation,
+background processing and message rendering.
 
 | Module | Responsibility |
 |---|---|
 | `gui.py` | Main window, sidebar, conversation list, message display, composer, user interaction and visual styling |
 | `gui_worker.py` | Background initialization, message processing, conversation operations and communication with assistant services |
+| `gui_messages.py` | Markdown rendering, syntax-highlighted code blocks and message copy controls |
+| `conversation_titles.py` | Local model-assisted conversation title generation |
 
-The GUI uses a presentation-layer design. Existing assistant modules remain responsible for conversation processing, memory retrieval, file access, PC automation and model interaction.
+The GUI uses a presentation-layer design. Existing assistant modules remain
+responsible for conversation processing, memory retrieval, file access,
+PC automation and model interaction.
 
 #### Current implementation
 
@@ -166,34 +171,73 @@ The current GUI includes:
 - A collapsible conversation sidebar.
 - New conversation creation and conversation switching.
 - Personal, Project and Test scope selection.
+- Conversation renaming and deletion with confirmation.
+- Automatically generated conversation titles.
+- Sidebar title truncation with full-title tooltips.
 - User and assistant message display.
+- Markdown rendering for assistant responses.
+- Syntax-highlighted fenced code blocks using Pygments.
+- Individual code-copy and response-copy controls.
+- User-message copy controls.
+- Edit action for the latest user message.
+- Regenerate action for the latest assistant response.
 - A text composer with Enter-to-send and Shift+Enter for new lines.
 - Background operations using a PySide6 `QThread`.
 - Processing and connection status indicators.
 - Existing conversation, file and PC command integration.
 - GUI confirmation dialogs for consequential PC actions.
 
-Conversation history is stored using the existing `ChatHistory` SQLite implementation and restored when the GUI starts.
+Conversation history is stored using the existing `ChatHistory` SQLite
+implementation and restored when the GUI starts.
 
-Conversation titles are initially generated from the first user message. The current title-generation implementation limits titles to 60 characters. The GUI should visually truncate long titles to fit the sidebar and provide the complete title through a tooltip.
+Message formatting is performed by dedicated widgets in `gui_messages.py`.
+Previously stored messages remain compatible with the renderer.
 
 #### Background processing and communication
 
-Assistant operations must run outside the GUI event thread to keep the application responsive.
+Assistant operations must run outside the GUI event thread to keep
+the application responsive.
 
-`AssistantWorker` currently handles initialization, messages, new conversations, scope changes and conversation loading.
+`AssistantWorker` handles initialization, messages, new conversations,
+scope changes, conversation loading, editing and response regeneration.
 
 Results and state changes are communicated to the GUI using Qt signals.
-
 GUI widgets must only be updated on the GUI thread.
 
-Confirmation requests for PC actions are also communicated through Qt signals. The worker waits for the user's response while the GUI displays a confirmation dialog. A rejected or expired confirmation must not authorize the action.
+Confirmation requests for PC actions are also communicated through Qt signals.
+The worker waits for the user's response while the GUI displays a confirmation
+dialog. A rejected or expired confirmation must not authorize the action.
 
-#### Planned message presentation
+#### Conversation management and message replacement
 
-The current message implementation uses plain-text labels. The planned richer message interface should use dedicated rendering components rather than treating an entire response as a single plain-text label.
+Conversation management uses the existing `ChatHistory` SQLite database.
 
-The future message renderer should support:
+Supported operations include:
+
+- Creating and switching conversations.
+- Renaming conversations.
+- Deleting conversations after explicit confirmation.
+- Generating conversation titles.
+- Displaying long titles safely within the sidebar.
+
+Conversation search is not yet implemented.
+
+The latest complete user/assistant exchange can be edited or regenerated.
+Replacement updates the existing message records rather than appending
+duplicate exchanges.
+
+The database verifies the expected message IDs before replacement.
+A SQLite immediate transaction protects the verification and update,
+preventing a newer exchange from being overwritten.
+
+If generation fails before replacement, the original conversation exchange
+remains unchanged. A summary containing the replaced exchange is invalidated.
+
+#### Message rendering and safety
+
+Assistant messages are rendered using dedicated Markdown and code-block widgets.
+
+Supported presentation includes:
 
 - Markdown headings and paragraphs.
 - Ordered and unordered lists.
@@ -201,35 +245,25 @@ The future message renderer should support:
 - Fenced code blocks.
 - Syntax highlighting for supported programming languages.
 - Individual code-copy controls.
-- Message-level copy and interaction controls.
+- Complete response-copy controls.
 
-Formatted messages must remain compatible with existing persisted conversation content. Previously stored plain-text messages should continue to display correctly.
+User messages are displayed as text. Code is highlighted for presentation
+and is never executed by the renderer.
 
-User-provided content and model-generated code must be rendered as text, not executed or interpreted as trusted application code.
+External links are restricted to HTTP and HTTPS schemes.
 
-#### Planned conversation management
+#### Remaining generation improvements
 
-Conversation management should build on the existing `ChatHistory` database rather than introduce another storage system.
+The current answer-generation pipeline uses non-streaming Ollama responses.
 
-Planned operations include:
+Ollama streaming may be introduced in a later GUI improvement. Streaming
+must remain outside the GUI event thread, with partial response updates
+delivered through Qt signals.
 
-- Rename an existing conversation.
-- Delete a conversation after explicit confirmation.
-- Search conversation history.
-- Display long conversation titles safely within the sidebar.
-- Preserve automatic titles generated from the first user message.
-
-Conversation deletion must preserve database consistency, including dependent messages and conversation summaries. Existing SQLite foreign-key cascade behavior should be respected and verified.
-
-#### Planned generation improvements
-
-The current answer-generation pipeline uses a non-streaming Ollama response.
-
-Ollama streaming may be introduced in a later GUI improvement. Streaming must remain outside the GUI event thread, with partial response updates delivered through Qt signals.
-
-Cancellation must be coordinated with the underlying model request. The GUI must not claim generation has stopped until the backend has actually stopped or the operation has been safely abandoned.
-
-Regeneration and editing previous messages must preserve conversation ordering and persistent-history consistency.
+Safe generation cancellation is not yet implemented. Cancellation must
+be coordinated with the underlying model request. The GUI must not claim
+generation has stopped until the backend has actually stopped or the
+operation has been safely abandoned.
 
 ## 4. Runtime interaction flow
 

@@ -312,15 +312,34 @@ class ChatHistory:
         self,
         conversation_id,
         user_message,
-        assistant_message
+        assistant_message,
+        *,
+        expected_user_message_id,
+        expected_assistant_message_id
     ):
         """Replace the latest complete exchange without adding new rows."""
 
         self._validate_message("user", user_message)
         self._validate_message("assistant", assistant_message)
 
+        expected_ids = (
+            expected_user_message_id,
+            expected_assistant_message_id
+        )
+
+        if any(
+            not isinstance(message_id, int)
+            or isinstance(message_id, bool)
+            or message_id < 1
+            for message_id in expected_ids
+        ):
+            raise ValueError(
+                "Expected message IDs must be positive integers."
+            )
+
         with self._connection() as db:
             self._check_conversation(db, conversation_id)
+            db.execute("BEGIN IMMEDIATE")
 
             rows = db.execute("""
                 SELECT id, role
@@ -343,6 +362,15 @@ class ChatHistory:
             ):
                 raise ValueError(
                     "The latest messages are not a complete exchange."
+                )
+
+            if (
+                user_row["id"] != expected_user_message_id
+                or assistant_row["id"] != expected_assistant_message_id
+            ):
+                raise ValueError(
+                    "The latest exchange changed while the replacement "
+                    "was being generated. Nothing was replaced."
                 )
 
             # Remove a summary if it includes the exchange being replaced.

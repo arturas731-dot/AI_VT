@@ -642,7 +642,9 @@ def answer_question(
                 conversation_store.replace_latest_exchange(
                     active_conversation_id,
                     user_input,
-                    answer
+                    answer,
+                    expected_user_message_id=replacement["user"]["id"],
+                    expected_assistant_message_id=replacement["assistant"]["id"]
                 )
 
             except Exception:
