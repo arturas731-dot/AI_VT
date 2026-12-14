@@ -231,6 +231,39 @@ class ChatHistory:
 
             return dict(row) if row else None
 
+    def update_conversation_title(self, conversation_id, title):
+        """Update a conversation title."""
+
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("Conversation title cannot be empty.")
+
+        title = " ".join(title.split())[:MAX_TITLE_LENGTH]
+
+        with self._connection() as db:
+            self._check_conversation(db, conversation_id)
+
+            db.execute("""
+                UPDATE conversations
+                SET title = ?,
+                    updated_at = STRFTIME('%Y-%m-%d %H:%M:%f', 'now')
+                WHERE id = ?
+            """, (title, conversation_id))
+
+        return title
+
+    def delete_conversation(self, conversation_id):
+        """Delete a conversation and its dependent records."""
+
+        with self._connection() as db:
+            self._check_conversation(db, conversation_id)
+
+            db.execute("""
+                DELETE FROM conversations
+                WHERE id = ?
+            """, (conversation_id,))
+
+        return True
+
     def get_latest_conversation(self):
         """Return the most recently updated conversation, if one exists."""
 

@@ -9,6 +9,10 @@ try:
 except ImportError:
     import chat as assistant_chat
 
+try:
+    from .conversation_titles import generate_conversation_title
+except ImportError:
+    from conversation_titles import generate_conversation_title
 
 class AssistantWorker(QThread):
     """Run assistant and conversation database operations in a worker."""
@@ -20,6 +24,8 @@ class AssistantWorker(QThread):
     failed = Signal(str)
     confirmation_requested = Signal(str, object)
     confirmation_expired = Signal(object)
+    conversation_renamed = Signal(int, str)
+    conversation_deleted = Signal(int, bool)
 
     def __init__(
         self,
@@ -53,6 +59,12 @@ class AssistantWorker(QThread):
             elif self.operation == "load_conversation":
                 self._load_conversation()
 
+            elif self.operation == "rename_conversation":
+                self._rename_conversation()
+
+            elif self.operation == "delete_conversation":
+                self._delete_conversation()
+
             else:
                 self.failed.emit("Unknown assistant operation.")
 
@@ -71,6 +83,46 @@ class AssistantWorker(QThread):
             )
         )
         self.conversations_updated.emit(conversations)
+
+    def _update_generated_conversation_title(self):
+        """Generate a short topic title from the first two user messages."""
+
+        conversation_id = assistant_chat.active_conversation_id
+
+        if conversation_id is None:
+            return
+
+        history = assistant_chat.conversation_store.load_messages(
+            conversation_id
+        )
+
+        user_messages = [
+            item["content"]
+            for item in history
+            if item["role"] == "user"
+        ]
+
+        # Generate after the first exchange and refine after the second.
+        if len(user_messages) not in (1, 2):
+            return
+
+        try:
+            title = generate_conversation_title(
+                user_messages,
+                ollama_chat=assistant_chat.ollama.chat,
+                model=assistant_chat.MODEL
+            )
+
+            assistant_chat.conversation_store.update_conversation_title(
+                conversation_id,
+                title
+            )
+
+        except Exception as error:
+            assistant_chat.log_error(
+                "conversation title update",
+                error
+            )
 
     def _emit_active_conversation(self, initialized=False):
         conversation_id = assistant_chat.active_conversation_id
@@ -154,6 +206,69 @@ class AssistantWorker(QThread):
 
         self._emit_active_conversation()
 
+    def _rename_conversation(self):
+        if self.conversation_id is None:
+            raise ValueError("No conversation ID was provided.")
+
+        title = assistant_chat.conversation_store.update_conversation_title(
+            self.conversation_id,
+            self.message
+        )
+
+        self.conversation_renamed.emit(
+            self.conversation_id,
+            title
+        )
+
+        self._emit_conversation_list()
+
+    def _delete_conversation(self):
+        conversation_id = self.conversation_id
+
+        if conversation_id is None:
+            raise ValueError("No conversation ID was provided.")
+
+        conversation = (
+            assistant_chat.conversation_store.get_conversation(
+                conversation_id
+            )
+        )
+
+        if conversation is None:
+            raise ValueError("Conversation no longer exists.")
+
+        was_active = (
+            assistant_chat.active_conversation_id == conversation_id
+        )
+
+        scope = conversation["scope"]
+
+        assistant_chat.conversation_store.delete_conversation(
+            conversation_id
+        )
+
+        if was_active:
+            new_id = assistant_chat.conversation_store.create_conversation(
+                scope=scope
+            )
+
+            assistant_chat.active_conversation_id = new_id
+            assistant_chat.active_conversation_scope = scope
+            assistant_chat.pending_memory_update = None
+
+            assistant_chat.messages[:] = (
+                assistant_chat.build_conversation_messages(new_id)
+            )
+
+            self._emit_active_conversation()
+
+        else:
+            self._emit_conversation_list()
+
+        self.conversation_deleted.emit(
+            conversation_id,
+            was_active
+        )
 
     def _request_gui_confirmation(
         self,
@@ -323,6 +438,8 @@ class AssistantWorker(QThread):
 
         if success and response:
             self.response_ready.emit(response[0])
+
+            self._update_generated_conversation_title()
             self._emit_conversation_list()
         else:
             self.failed.emit(

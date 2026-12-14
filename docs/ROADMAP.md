@@ -131,52 +131,120 @@ The existing assistant architecture and core workflows have been reviewed and te
 
 ---
 
-# Phase 3 — Basic text chat GUI
+# Phase 3 — Advanced text chat GUI
 
-**Status: In progress — current development phase**
+**Status: In progress — basic GUI implemented, usability improvements underway**
 
-Build a simple Windows desktop chat interface so the assistant can be used without the terminal.
+Develop a polished Windows desktop chat interface inspired by ChatGPT, while retaining the local-first architecture and reusing the existing assistant functionality.
 
-PySide6 is the preferred framework because it is already a project dependency and is used by the avatar window.
+The goal is to make the GUI comfortable for everyday use, with well-formatted responses, convenient conversation management, and an intuitive interface.
 
-### First GUI version
+### 3.1 — Existing GUI foundation
 
-- [ ] Create a separate GUI entry point and application window.
-- [ ] Display user and assistant messages in a readable chat view.
-- [ ] Provide a text input and Send button.
-- [ ] Submit messages to the existing assistant logic.
-- [ ] Display responses without freezing the interface.
-- [ ] Show a loading or "thinking" state while the model responds.
-- [ ] Handle model errors and unavailable services visibly.
-- [ ] Show the active conversation and scope.
-- [ ] Support starting and switching conversations.
-- [ ] Preserve the existing terminal interface as an alternative.
+- [x] Create a separate PySide6 GUI entry point.
+- [x] Display user and assistant messages.
+- [x] Provide a text input and Send button.
+- [x] Process model requests outside the GUI event thread.
+- [x] Display loading and processing states.
+- [x] Handle errors visibly.
+- [x] Display the active conversation and scope.
+- [x] Start new conversations and switch between existing conversations.
+- [x] Preserve conversation history across GUI restarts.
+- [x] Preserve the existing terminal interface.
+- [x] Reuse existing memory, context, conversation and answer-generation logic.
+- [x] Integrate existing file and PC commands.
+- [x] Show confirmation dialogs for consequential PC actions.
+- [x] Preserve existing scope and file-access restrictions.
+- [x] Add a dedicated GUI PowerShell launcher.
+- [x] Add a double-click Windows batch launcher.
+- [x] Preserve the separate terminal launcher.
 
-### Integration and safety
+### 3.2 — Conversation management and sidebar improvements
 
-- [ ] Reuse existing memory, context, conversation and answer-generation logic.
-- [ ] Avoid duplicating assistant behavior inside the GUI.
-- [ ] Run model work outside the GUI event thread.
-- [ ] Keep GUI updates on the GUI thread.
-- [ ] Present confirmation dialogs for PC actions.
-- [ ] Preserve existing scope and file-access restrictions.
-- [ ] Test closing and reopening the GUI without losing persisted conversations.
+- [ ] Add a delete button or context menu for individual conversations.
+- [ ] Require confirmation before deleting a conversation.
+- [ ] Add the ability to rename conversations manually.
+- [ ] Improve automatic conversation titles generated from the first user message.
+- [ ] Prevent long conversation titles from overflowing the sidebar.
+- [ ] Truncate long titles visually while keeping the full title available in a tooltip.
+- [ ] Improve conversation spacing, selection and navigation.
+- [ ] Add conversation search.
+- [ ] Improve the appearance of the sidebar and its controls.
 
-### Initial design direction
+### 3.3 — ChatGPT-style message formatting
 
-The first version should be clean and practical:
+- [ ] Introduce Markdown rendering for assistant responses.
+- [ ] Render headings, paragraphs, lists, links and tables correctly.
+- [ ] Display fenced code blocks as separate formatted components.
+- [ ] Add syntax highlighting for supported programming languages.
+- [ ] Add a copy-code button to individual code blocks.
+- [ ] Add a copy-response button.
+- [ ] Improve formatting of long technical explanations.
+- [ ] Preserve readable formatting when restoring previous conversations.
+- [ ] Ensure code and user-provided text are displayed safely and never executed.
 
-- A conversation view.
-- Message bubbles or clearly separated user and assistant messages.
-- A text input area.
-- A Send button.
-- A conversation selector or conversation list.
-- A visible scope indicator.
-- A clear way to see when the assistant is processing.
+### 3.4 — Message interaction
 
-Avoid adding every setting and advanced control immediately. The first goal is a reliable text chat experience.
+- [ ] Add contextual actions to assistant messages.
+- [ ] Allow users to copy complete messages.
+- [ ] Allow users to regenerate an assistant response.
+- [ ] Allow users to edit and resend previous user messages.
+- [ ] Improve the visual distinction between user messages, assistant responses and system status messages.
+- [ ] Improve handling of errors and cancelled requests.
 
-**Completion criteria:** The user can start the assistant in a desktop window, exchange messages, switch conversations and use existing assistant capabilities without relying on the terminal.
+### 3.5 — Composer and keyboard improvements
+
+- [ ] Improve automatic input-area resizing.
+- [ ] Keep Enter-to-send and Shift+Enter for new lines.
+- [ ] Add useful keyboard shortcuts.
+- [ ] Add slash-command suggestions.
+- [ ] Improve the Send and processing controls.
+- [ ] Investigate safe local file attachments and drag-and-drop support, using existing file-access restrictions.
+
+### 3.6 — Response generation improvements
+
+- [ ] Investigate Ollama streaming support for progressively displaying responses.
+- [ ] Add a Stop button if generation can be safely cancelled.
+- [ ] Add a Regenerate action that preserves conversation consistency.
+- [ ] Ensure interrupted or failed generations do not corrupt conversation history.
+- [ ] Keep the interface responsive throughout model inference.
+
+### 3.7 — Visual and interaction polish
+
+- [ ] Improve the overall ChatGPT-inspired layout.
+- [ ] Improve message spacing, margins and typography.
+- [ ] Improve scrolling and automatic scrolling to new responses.
+- [ ] Improve the welcome screen with useful suggested prompts.
+- [ ] Add subtle processing indicators.
+- [ ] Improve window resizing and smaller-window behavior.
+- [ ] Ensure controls remain accessible and readable.
+
+### 3.8 — Quality assurance
+
+- [ ] Add focused tests for new GUI and conversation-management behavior.
+- [ ] Test conversation deletion and database consistency.
+- [ ] Test conversation renaming and title display.
+- [ ] Test Markdown and code rendering with multiple programming languages.
+- [ ] Test restored conversations containing formatted messages.
+- [ ] Test long messages, large code blocks and tables.
+- [ ] Test keyboard shortcuts and composer behavior.
+- [ ] Test cancellation and streaming where implemented.
+- [ ] Run the complete test suite.
+- [ ] Verify that existing terminal functionality remains unaffected.
+
+**Completion criteria:** The user can comfortably use the desktop GUI as the primary text-chat interface. Conversations can be managed conveniently, long titles fit the sidebar, and technical answers display with readable Markdown and properly formatted code blocks. Existing memory, file, PC-control, scope and conversation functionality remains intact.
+
+---
+
+### Phase 3 design principles
+
+- Keep the interface local and free of paid services.
+- Reuse the existing assistant backend.
+- Keep model processing outside the GUI event thread.
+- Use dedicated GUI components for formatted messages.
+- Preserve conversation history and compatibility with existing stored messages.
+- Avoid introducing unnecessary dependencies.
+- Implement features incrementally and test each improvement before proceeding.
 
 ---
 

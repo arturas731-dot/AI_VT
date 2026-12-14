@@ -774,5 +774,112 @@ class ChatHistoryTests(unittest.TestCase):
             get_scope_permissions("test")["personal_memory"]
         )
 
+    def test_update_conversation_title(self):
+        conversation_id = self.history.create_conversation()
+
+        updated_title = self.history.update_conversation_title(
+            conversation_id,
+            "  GUI   Improvements  "
+        )
+
+        conversation = self.history.get_conversation(
+            conversation_id
+        )
+
+        self.assertEqual(updated_title, "GUI Improvements")
+        self.assertEqual(
+            conversation["title"],
+            "GUI Improvements"
+        )
+
+    def test_update_conversation_title_rejects_empty_title(self):
+        conversation_id = self.history.create_conversation()
+
+        with self.assertRaises(ValueError):
+            self.history.update_conversation_title(
+                conversation_id,
+                "   "
+            )
+
+    def test_update_conversation_title_rejects_unknown_conversation(self):
+        with self.assertRaises(ValueError):
+            self.history.update_conversation_title(
+                999999,
+                "Unknown conversation"
+            )
+
+    def test_delete_conversation(self):
+        conversation_id = self.history.create_conversation(
+            "Conversation to delete"
+        )
+
+        self.assertTrue(
+            self.history.delete_conversation(conversation_id)
+        )
+
+        self.assertIsNone(
+            self.history.get_conversation(conversation_id)
+        )
+
+
+    def test_delete_conversation_cascades_messages_and_summary(self):
+        conversation_id = self.history.create_conversation()
+
+        self.history.add_exchange(
+            conversation_id,
+            "First question",
+            "First answer"
+        )
+
+        messages = self.history.load_messages_after(
+            conversation_id,
+            limit=2
+        )
+
+        self.history.save_summary(
+            conversation_id,
+            "Test summary",
+            messages[-1]["id"]
+        )
+
+        self.history.delete_conversation(conversation_id)
+
+        # Verify dependent records were removed by SQLite.
+        db = sqlite3.connect(self.history.db_path)
+
+        try:
+            message_count = db.execute(
+                """
+                SELECT COUNT(*)
+                FROM conversation_messages
+                WHERE conversation_id = ?
+                """,
+                (conversation_id,)
+            ).fetchone()[0]
+
+            summary_count = db.execute(
+                """
+                SELECT COUNT(*)
+                FROM conversation_summaries
+                WHERE conversation_id = ?
+                """,
+                (conversation_id,)
+            ).fetchone()[0]
+
+        finally:
+            db.close()
+
+        self.assertEqual(message_count, 0)
+        self.assertEqual(summary_count, 0)
+
+        self.assertIsNone(
+            self.history.get_conversation(conversation_id)
+        )
+
+
+    def test_delete_unknown_conversation(self):
+        with self.assertRaises(ValueError):
+            self.history.delete_conversation(999999)
+
 if __name__ == "__main__":
     unittest.main()

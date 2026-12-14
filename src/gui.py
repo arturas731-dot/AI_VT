@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QWidget,
     QComboBox,
     QMessageBox,
+    QInputDialog,
+    QMenu,
 )
 
 try:
@@ -25,6 +27,10 @@ try:
 except ImportError:
     from gui_worker import AssistantWorker
 
+try:
+    from .gui_messages import MarkdownMessageWidget
+except ImportError:
+    from gui_messages import MarkdownMessageWidget
 
 class MessageInput(QPlainTextEdit):
     """Chat input with Enter-to-send and Shift+Enter for new lines."""
@@ -107,10 +113,22 @@ class ChatWindow(QMainWindow):
         self.history_list = QListWidget()
         self.history_list.setObjectName("historyList")
         self.history_list.setSpacing(4)
+        self.history_list.setWordWrap(False)
+        self.history_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.history_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self.history_list.setEnabled(False)
 
         self.history_list.itemClicked.connect(
             self._on_conversation_selected
+        )
+        self.history_list.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+
+        self.history_list.customContextMenuRequested.connect(
+            self._show_conversation_context_menu
         )
 
         sidebar_layout.addWidget(self.history_list, 1)
@@ -537,6 +555,7 @@ class ChatWindow(QMainWindow):
         )
 
 
+
     def _add_message(self, role, content):
         row = QWidget()
         row.setSizePolicy(
@@ -548,15 +567,8 @@ class ChatWindow(QMainWindow):
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(0)
 
-        message = QLabel(content)
-        message.setWordWrap(True)
-        message.setTextFormat(Qt.PlainText)
-        message.setTextInteractionFlags(
-            Qt.TextSelectableByMouse
-        )
-
         if role == "user":
-            # User messages remain in right-aligned bubbles.
+            # Keep user messages in the existing right-aligned bubbles.
             bubble = QFrame()
             bubble.setObjectName("userBubble")
             bubble.setMaximumWidth(700)
@@ -564,21 +576,29 @@ class ChatWindow(QMainWindow):
             bubble_layout = QVBoxLayout(bubble)
             bubble_layout.setContentsMargins(8, 5, 8, 5)
 
+            message = QLabel(content)
             message.setObjectName("messageText")
+            message.setWordWrap(True)
+            message.setTextFormat(Qt.TextFormat.PlainText)
+            message.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+
             bubble_layout.addWidget(message)
 
             row_layout.addStretch()
             row_layout.addWidget(bubble, 0, Qt.AlignRight)
 
         else:
-            # Assistant responses use the full available width.
-            message.setObjectName("assistantMessage")
-            message.setSizePolicy(
+            # Render assistant responses using Markdown and code blocks.
+            message_widget = MarkdownMessageWidget(content)
+
+            message_widget.setSizePolicy(
                 QSizePolicy.Expanding,
                 QSizePolicy.Minimum
             )
 
-            row_layout.addWidget(message, 1)
+            row_layout.addWidget(message_widget, 1)
 
         self.chat_layout.insertWidget(
             self.chat_layout.count() - 1,
@@ -634,6 +654,14 @@ class ChatWindow(QMainWindow):
 
         self.worker.confirmation_expired.connect(
             self._on_confirmation_expired
+        )
+
+        self.worker.conversation_renamed.connect(
+            self._on_conversation_renamed
+        )
+
+        self.worker.conversation_deleted.connect(
+            self._on_conversation_deleted
         )
 
         self.worker.start()
@@ -811,6 +839,7 @@ class ChatWindow(QMainWindow):
         self._start_worker("message", message)
 
 
+
     def _on_conversations_updated(self, conversations):
         self.history_list.blockSignals(True)
 
@@ -822,14 +851,20 @@ class ChatWindow(QMainWindow):
                 title = conversation["title"] or "New conversation"
 
                 item = QListWidgetItem(title)
-                item.setData(
-                    Qt.UserRole,
-                    conversation["id"]
-                )
+
+                # Store the conversation ID so clicking can load it.
+                item.setData(Qt.UserRole, conversation["id"])
+
+                # Preserve the complete title separately.
+                item.setData(Qt.UserRole + 1, title)
+
+                # Show the full title and conversation details on hover.
                 item.setToolTip(
-                    f"Conversation #{conversation['id']} "
-                    f"· {conversation['scope']} scope "
-                    f"· {conversation['message_count']} messages"
+                    f"{title}\n\n"
+                    f"Conversation #{conversation['id']}\n"
+                    f"Scope: {conversation['scope']}\n"
+                    f"Messages: {conversation['message_count']}\n"
+                    f"Updated: {conversation['updated_at']}"
                 )
 
                 self.history_list.addItem(item)
@@ -960,6 +995,118 @@ class ChatWindow(QMainWindow):
             "change_scope",
             scope=selected_scope
         )
+
+    def _show_conversation_context_menu(self, position):
+        if self.busy or not self.initialized:
+            return
+
+        item = self.history_list.itemAt(position)
+
+        if item is None:
+            return
+
+        conversation_id = item.data(Qt.UserRole)
+        title = item.data(Qt.UserRole + 1) or item.text()
+
+        menu = QMenu(self)
+
+        rename_action = menu.addAction("Rename")
+        delete_action = menu.addAction("Delete")
+
+        selected_action = menu.exec(
+            self.history_list.mapToGlobal(position)
+        )
+
+        if selected_action == rename_action:
+            self._rename_conversation_from_menu(
+                conversation_id,
+                title
+            )
+
+        elif selected_action == delete_action:
+            self._delete_conversation_from_menu(
+                conversation_id,
+                title
+            )
+
+    def _rename_conversation_from_menu(self, conversation_id, old_title):
+        new_title, accepted = QInputDialog.getText(
+            self,
+            "Rename conversation",
+            "Conversation name:",
+            text=old_title
+        )
+
+        if not accepted:
+            return
+
+        new_title = new_title.strip()
+
+        if not new_title:
+            QMessageBox.warning(
+                self,
+                "Invalid title",
+                "The conversation name cannot be empty."
+            )
+            return
+
+        if len(new_title) > 60:
+            QMessageBox.warning(
+                self,
+                "Title too long",
+                "Conversation names must be 60 characters or fewer."
+            )
+            return
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.history_list.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+        self.status_label.setText("Renaming conversation...")
+
+        self._start_worker(
+            "rename_conversation",
+            message=new_title,
+            conversation_id=conversation_id
+        )
+
+    def _delete_conversation_from_menu(self, conversation_id, title):
+        answer = QMessageBox.question(
+            self,
+            "Delete conversation",
+            f"Are you sure you want to delete:\n\n{title}\n\n"
+            "All messages and its saved summary will be permanently deleted.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.history_list.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+        self.status_label.setText("Deleting conversation...")
+
+        self._start_worker(
+            "delete_conversation",
+            conversation_id=conversation_id
+        )
+
+    def _on_conversation_renamed(self, conversation_id, title):
+        self.status_label.setText(
+            f"Renamed conversation to: {title}"
+        )
+
+    def _on_conversation_deleted(self, conversation_id, was_active):
+        if was_active:
+            self.status_label.setText(
+                "Conversation deleted. A new conversation was created."
+            )
+        else:
+            self.status_label.setText("Conversation deleted.")
 
 def main():
     app = QApplication(sys.argv)

@@ -17,7 +17,7 @@ The project aims to provide a conversational assistant that can remember useful 
 
 ## 2. Application entry points
 
-Start the assistant from the project directory with:
+Start the existing terminal assistant from the project directory with:
 
     .\start_assistant.ps1
 
@@ -25,7 +25,31 @@ Alternatively:
 
     python -m src.chat
 
-The PowerShell launcher selects the Python interpreter and starts the application. The main entry point is \`src/chat.py\`, which initializes shared state, restores conversation context and routes incoming messages.
+Start the PySide6 desktop chat interface with:
+
+    python -m src.gui
+
+The PowerShell launcher selects the Python interpreter and starts the terminal application. The main entry point is `src/chat.py`, which initializes shared state, restores conversation context and routes incoming messages.
+
+The desktop GUI is a separate presentation layer built with PySide6. Its entry point is `src/gui.py`.
+
+Both interfaces reuse the existing assistant modules and persistent SQLite storage. The GUI must not implement an independent memory system, conversation engine, file-access system or PC-control system.
+
+The terminal interface remains available as an alternative and must continue to work independently of the GUI.
+
+Start the desktop GUI with:
+
+    .\start_gui.bat
+
+Alternatively:
+
+    .\start_gui.ps1
+
+Or directly:
+
+    python -m src.gui
+
+start_gui.bat invokes start_gui.ps1, which locates the project's Python environment and starts the PySide6 interface.
 
 ## 3. Source architecture
 
@@ -42,6 +66,8 @@ The \`src/\` directory is organized into the following functional areas.
 | \`pc_commands.py\` | Explicit PC commands, natural-language PC actions and confirmation workflow |
 | \`pc_intent.py\` | Natural-language PC request filtering, classification and validation |
 | \`scope_policy.py\` | Centralized permissions for conversation scopes |
+| `gui.py` | PySide6 desktop chat interface, user interaction, conversation display and GUI controls |
+| `gui_worker.py` | Background assistant operations, GUI-to-backend communication and asynchronous confirmation requests |
 
 The main loop in \`chat.py\` coordinates these modules. Compatibility wrappers remain where existing callers or tests depend on the names exposed by \`chat.py\`.
 
@@ -121,32 +147,126 @@ Current voice configuration:
 
 The 2D avatar uses a transparent PySide6 window with predefined idle, talking and blinking image states. Phoneme-level lip synchronization is not implemented.
 
+### Desktop chat GUI
+
+The desktop interface is implemented using PySide6 and consists primarily of two modules.
+
+| Module | Responsibility |
+|---|---|
+| `gui.py` | Main window, sidebar, conversation list, message display, composer, user interaction and visual styling |
+| `gui_worker.py` | Background initialization, message processing, conversation operations and communication with assistant services |
+
+The GUI uses a presentation-layer design. Existing assistant modules remain responsible for conversation processing, memory retrieval, file access, PC automation and model interaction.
+
+#### Current implementation
+
+The current GUI includes:
+
+- A ChatGPT-inspired dark interface.
+- A collapsible conversation sidebar.
+- New conversation creation and conversation switching.
+- Personal, Project and Test scope selection.
+- User and assistant message display.
+- A text composer with Enter-to-send and Shift+Enter for new lines.
+- Background operations using a PySide6 `QThread`.
+- Processing and connection status indicators.
+- Existing conversation, file and PC command integration.
+- GUI confirmation dialogs for consequential PC actions.
+
+Conversation history is stored using the existing `ChatHistory` SQLite implementation and restored when the GUI starts.
+
+Conversation titles are initially generated from the first user message. The current title-generation implementation limits titles to 60 characters. The GUI should visually truncate long titles to fit the sidebar and provide the complete title through a tooltip.
+
+#### Background processing and communication
+
+Assistant operations must run outside the GUI event thread to keep the application responsive.
+
+`AssistantWorker` currently handles initialization, messages, new conversations, scope changes and conversation loading.
+
+Results and state changes are communicated to the GUI using Qt signals.
+
+GUI widgets must only be updated on the GUI thread.
+
+Confirmation requests for PC actions are also communicated through Qt signals. The worker waits for the user's response while the GUI displays a confirmation dialog. A rejected or expired confirmation must not authorize the action.
+
+#### Planned message presentation
+
+The current message implementation uses plain-text labels. The planned richer message interface should use dedicated rendering components rather than treating an entire response as a single plain-text label.
+
+The future message renderer should support:
+
+- Markdown headings and paragraphs.
+- Ordered and unordered lists.
+- Tables and links.
+- Fenced code blocks.
+- Syntax highlighting for supported programming languages.
+- Individual code-copy controls.
+- Message-level copy and interaction controls.
+
+Formatted messages must remain compatible with existing persisted conversation content. Previously stored plain-text messages should continue to display correctly.
+
+User-provided content and model-generated code must be rendered as text, not executed or interpreted as trusted application code.
+
+#### Planned conversation management
+
+Conversation management should build on the existing `ChatHistory` database rather than introduce another storage system.
+
+Planned operations include:
+
+- Rename an existing conversation.
+- Delete a conversation after explicit confirmation.
+- Search conversation history.
+- Display long conversation titles safely within the sidebar.
+- Preserve automatic titles generated from the first user message.
+
+Conversation deletion must preserve database consistency, including dependent messages and conversation summaries. Existing SQLite foreign-key cascade behavior should be respected and verified.
+
+#### Planned generation improvements
+
+The current answer-generation pipeline uses a non-streaming Ollama response.
+
+Ollama streaming may be introduced in a later GUI improvement. Streaming must remain outside the GUI event thread, with partial response updates delivered through Qt signals.
+
+Cancellation must be coordinated with the underlying model request. The GUI must not claim generation has stopped until the backend has actually stopped or the operation has been safely abandoned.
+
+Regeneration and editing previous messages must preserve conversation ordering and persistent-history consistency.
+
 ## 4. Runtime interaction flow
 
-A typical interaction follows this sequence:
+The application supports both terminal and desktop GUI interaction.
 
-1. \`chat.py\` obtains typed input or recognized speech.
+### Terminal interaction
+
+A typical terminal interaction follows this sequence:
+
+1. `chat.py` obtains typed input or recognized speech.
 2. Command aliases and special commands are processed.
 3. Conversation, memory, file and PC commands are dispatched to their respective modules.
 4. Natural-language PC requests are filtered, classified and validated when applicable.
-5. For ordinary questions, \`answer_context.py\` assembles relevant memories, project evidence and original conversation messages.
-6. \`answer_generation.py\` prepares the prompt and calls the local Ollama model.
-7. The response is printed and persisted through the conversation persistence workflow.
-8. \`voice_output.py\` can speak the response and coordinate the avatar's speaking state.
+5. For ordinary questions, `answer_context.py` assembles relevant memories, project evidence and original conversation messages.
+6. `answer_generation.py` prepares the prompt and calls the local Ollama model.
+7. The response is displayed and persisted through the conversation persistence workflow.
+8. `voice_output.py` can speak the response and coordinate the avatar's speaking state.
 
-This flow describes the current command-line application. A future GUI should call shared assistant services rather than duplicate this logic or simulate terminal input.
+### Desktop GUI interaction
 
-## 5. Conversation scopes
+The GUI follows the same underlying assistant logic through a separate presentation layer.
 
-The project currently provides three scopes.
+1. `gui.py` receives user input from the message composer.
+2. The GUI starts an `AssistantWorker` operation in a background `QThread`.
+3. `gui_worker.py` dispatches the request to existing assistant command handlers or normal conversation processing.
+4. Existing modules perform memory retrieval, context assembly, file access, PC command handling and model interaction.
+5. Results are sent back to the GUI using Qt signals.
+6. `gui.py` updates the conversation view and status indicators on the GUI thread.
+7. Conversation history is persisted using the existing SQLite conversation storage.
 
-| Scope | Personal memories | Project files |
-|---|---:|---:|
-| \`personal\` | Allowed | Allowed |
-| \`project\` | Blocked | Allowed |
-| \`test\` | Blocked | Blocked |
+For consequential PC actions, the worker sends a confirmation request to the GUI. The GUI presents a confirmation dialog and returns the user's decision to the worker before execution continues.
 
-Scope policies are centralized in \`scope_policy.py\`. The purpose is to prevent project-only or test conversations from retrieving personal memories or accessing restricted project data.
+The GUI must not duplicate the assistant's core business logic or use simulated terminal input as a replacement for direct module integration.
+
+Future message formatting, conversation management and streaming features should remain presentation-layer or appropriately separated backend enhancements.
+
+Both interfaces should preserve the existing conversation-scope, memory and file-access policies.
 
 ## 6. Models and dependencies
 
@@ -203,8 +323,17 @@ Known limitations include:
 - Speech recognition is configured for English.
 - Voice interruption recognizes a limited set of dedicated stop commands.
 - The avatar does not have phoneme-level lip synchronization.
-- A text chat GUI has not yet been implemented.
-- The desktop GUI does not yet provide settings, memory management or diagnostics.
+- The desktop GUI currently has basic text-chat functionality but needs further usability improvements.
+- Assistant responses are currently displayed as plain text rather than full Markdown-rendered content.
+- Syntax-highlighted code blocks and individual copy-code controls are not yet implemented.
+- Message-level actions such as copying, editing and regenerating responses are not yet implemented.
+- Conversation deletion and manual renaming are not yet available through the GUI.
+- Long conversation titles need improved display handling in the sidebar.
+- Conversation search is not yet integrated into the GUI.
+- The GUI uses non-streaming response generation.
+- Safe model-generation cancellation is not yet implemented.
+- Local file attachments and drag-and-drop support are not yet implemented in the GUI.
+- The desktop GUI does not yet provide a complete settings, memory-management or diagnostics interface.
 - The Gemma-based screen-analysis functions are not connected to the normal chat command workflow.
 - File access is restricted to supported formats and approved project folders.
 - Autonomous code modification is not implemented.

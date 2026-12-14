@@ -27,14 +27,20 @@ Implemented:
 - Voice interruption during speech playback using dedicated stop commands.
 - A transparent 2D Qt avatar with idle, talking and blinking states.
 - Unit tests and Ollama integration tests.
+- A PySide6 desktop chat interface with conversation history, scope selection,
+  background processing and PC-action confirmation dialogs.
 
 Not yet implemented:
 
+- Advanced Markdown rendering and syntax-highlighted code blocks in the GUI.
+- GUI conversation search, renaming and deletion.
+- Message actions such as copying, editing and regenerating responses.
+- Streaming responses and safe generation cancellation.
+- Local file attachments and drag-and-drop support in the GUI.
 - Wake-word detection.
 - Phoneme-level lip synchronization.
 - Advanced avatar expressions and animation.
-- A full desktop GUI.
-- Game-file analysis and modding workflows.
+- Expanded desktop settings and memory-management controls.
 - Autonomous code modification and self-development.
 
 Known current limitations:
@@ -55,6 +61,12 @@ Known current limitations:
 - The assistant does not automatically obtain administrator privileges.
   Windows may restrict interaction with applications running at a higher
   privilege level.
+- The desktop GUI currently displays assistant responses as plain text.
+  Rich Markdown and syntax-highlighted code rendering are planned.
+- Conversation titles are generated from the first user message and limited
+  to 60 characters. Long titles need improved sidebar handling.
+- GUI conversation renaming, deletion and search are not yet implemented.
+- The GUI currently uses non-streaming model responses.
 
 ## Development roadmap
 
@@ -131,13 +143,13 @@ the model inference is performed locally by Ollama.
 
 ## Run the assistant
 
-Activate the Conda environment, then run:
+Activate the Conda environment, then run the terminal version:
 
 ```powershell
 .\start_assistant.ps1
 ```
 
-Or run the Python module directly:
+Alternatively: run the Python module directly:
 
 ```powershell
 python -m src.chat
@@ -146,6 +158,17 @@ python -m src.chat
 The launcher uses `AI_VT_PYTHON` when set, then the active Conda environment,
 then the project's conventional `ai_vtuber` environment path, then Python on
 `PATH`. It does not silently request administrator privileges.
+
+## Run the desktop GUI
+
+The easiest way to start the desktop interface is to double-click:
+
+start_gui.bat
+
+Alternatively: activate the Conda environment, then run:
+
+```powershell
+python -m src.gui
 
 ## Commands
 
@@ -189,6 +212,8 @@ AI_VT/
   environment.yml
   run_tests.ps1
   start_assistant.ps1
+  start_gui.bat
+  start_gui.ps1
 ```
 
 ## Data and privacy
