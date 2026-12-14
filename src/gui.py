@@ -1,0 +1,870 @@
+
+import sys
+
+from PySide6.QtCore import Qt, Signal, QTimer
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QPushButton,
+    QPlainTextEdit,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+    QComboBox,
+)
+
+try:
+    from .gui_worker import AssistantWorker
+except ImportError:
+    from gui_worker import AssistantWorker
+
+
+class MessageInput(QPlainTextEdit):
+    """Chat input with Enter-to-send and Shift+Enter for new lines."""
+
+    send_requested = Signal()
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() in (Qt.Key_Return, Qt.Key_Enter)
+            and not event.modifiers() & Qt.ShiftModifier
+        ):
+            self.send_requested.emit()
+            event.accept()
+            return
+
+        super().keyPressEvent(event)
+
+
+class ChatWindow(QMainWindow):
+
+    def __init__(self):
+        super().__init__()
+
+        self.sidebar_visible = True
+        self.initialized = False
+        self.busy = False
+        self.worker = None
+        self.conversation_id = None
+        self.conversation_scope = None
+
+        self.setWindowTitle("AI VT Assistant")
+        self.setMinimumSize(760, 560)
+        self.resize(1120, 760)
+
+        self._build_interface()
+        self._apply_theme()
+        self._show_welcome()
+
+        self.status_label.setText("Starting local assistant...")
+        self._start_worker("initialize")
+
+    def _build_interface(self):
+        central = QWidget()
+        root_layout = QHBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # SIDEBAR
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(258)
+
+        sidebar_layout = QVBoxLayout(self.sidebar)
+        sidebar_layout.setContentsMargins(14, 18, 14, 16)
+        sidebar_layout.setSpacing(14)
+
+        brand = QLabel("AI VT")
+        brand.setObjectName("brand")
+
+        brand_subtitle = QLabel("LOCAL ASSISTANT")
+        brand_subtitle.setObjectName("brandSubtitle")
+
+        brand_layout = QVBoxLayout()
+        brand_layout.setSpacing(2)
+        brand_layout.addWidget(brand)
+        brand_layout.addWidget(brand_subtitle)
+        sidebar_layout.addLayout(brand_layout)
+
+        self.new_chat_button = QPushButton("+   New chat")
+        self.new_chat_button.setObjectName("newChatButton")
+        self.new_chat_button.clicked.connect(self.new_chat)
+        self.new_chat_button.setEnabled(False)
+        sidebar_layout.addWidget(self.new_chat_button)
+
+        history_label = QLabel("RECENT CONVERSATIONS")
+        history_label.setObjectName("sectionLabel")
+        sidebar_layout.addWidget(history_label)
+
+        self.history_list = QListWidget()
+        self.history_list.setObjectName("historyList")
+        self.history_list.setSpacing(4)
+        self.history_list.setEnabled(False)
+
+        self.history_list.itemClicked.connect(
+            self._on_conversation_selected
+        )
+
+        sidebar_layout.addWidget(self.history_list, 1)
+
+        sidebar_layout.addStretch()
+
+        sidebar_divider = QFrame()
+        sidebar_divider.setObjectName("sidebarDivider")
+        sidebar_divider.setFixedHeight(1)
+        sidebar_layout.addWidget(sidebar_divider)
+
+        local_label = QLabel("●  Local assistant")
+        local_label.setObjectName("localLabel")
+        sidebar_layout.addWidget(local_label)
+
+        # MAIN AREA
+        main_area = QWidget()
+        main_area.setObjectName("mainArea")
+
+        main_layout = QVBoxLayout(main_area)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # HEADER
+        header = QFrame()
+        header.setObjectName("header")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(20, 12, 20, 12)
+
+        self.sidebar_button = QPushButton("☰")
+        self.sidebar_button.setObjectName("iconButton")
+        self.sidebar_button.setFixedSize(38, 38)
+        self.sidebar_button.clicked.connect(self.toggle_sidebar)
+
+        header_title = QLabel("AI VT Assistant")
+        header_title.setObjectName("headerTitle")
+
+        header_layout.addWidget(self.sidebar_button)
+        header_layout.addSpacing(10)
+        header_layout.addWidget(header_title)
+        header_layout.addStretch()
+
+        self.scope_selector = QComboBox()
+        self.scope_selector.setObjectName("scopeSelector")
+
+        self.scope_selector.addItem("Personal", "personal")
+        self.scope_selector.addItem("Project", "project")
+        self.scope_selector.addItem("Test", "test")
+
+        self.scope_selector.setEnabled(False)
+        self.scope_selector.setToolTip(
+            "Changing scope starts a new conversation."
+        )
+
+        self.scope_selector.currentIndexChanged.connect(
+            self._on_scope_changed
+        )
+
+        self.connection_label = QLabel("● Connecting...")
+        self.connection_label.setObjectName("connectionLabel")
+
+        header_layout.addWidget(self.scope_selector)
+        header_layout.addSpacing(16)
+        header_layout.addWidget(self.connection_label)
+
+        main_layout.addWidget(header)
+
+        # CONVERSATION DISPLAY
+        self.chat_scroll = QScrollArea()
+        self.chat_scroll.setWidgetResizable(True)
+        self.chat_scroll.setFrameShape(QFrame.NoFrame)
+        self.chat_scroll.setObjectName("chatScroll")
+
+        self.chat_content = QWidget()
+        self.chat_content.setObjectName("chatContent")
+
+        self.chat_layout = QVBoxLayout(self.chat_content)
+        self.chat_layout.setContentsMargins(30, 30, 30, 30)
+        self.chat_layout.setSpacing(18)
+
+        self.chat_layout.addStretch()
+
+        self.chat_scroll.setWidget(self.chat_content)
+        main_layout.addWidget(self.chat_scroll, 1)
+
+        # MESSAGE COMPOSER
+        composer_area = QWidget()
+        composer_area.setObjectName("composerArea")
+
+        composer_layout = QVBoxLayout(composer_area)
+        composer_layout.setContentsMargins(35, 10, 35, 18)
+        composer_layout.setSpacing(8)
+
+        composer = QFrame()
+        composer.setObjectName("composer")
+
+        inner_layout = QHBoxLayout(composer)
+        inner_layout.setContentsMargins(16, 10, 10, 10)
+        inner_layout.setSpacing(10)
+
+        self.message_input = MessageInput()
+        self.message_input.setObjectName("messageInput")
+        self.message_input.setPlaceholderText(
+            "Message AI VT Assistant..."
+        )
+        self.message_input.setMinimumHeight(44)
+        self.message_input.setMaximumHeight(120)
+
+        self.send_button = QPushButton("↑")
+        self.send_button.setObjectName("sendButton")
+        self.send_button.setFixedSize(38, 38)
+        self.send_button.setEnabled(False)
+        self.send_button.clicked.connect(self.send_message)
+
+        self.message_input.send_requested.connect(
+            self.send_message
+        )
+        self.message_input.textChanged.connect(
+            self._update_send_button
+        )
+
+        inner_layout.addWidget(self.message_input, 1)
+        inner_layout.addWidget(self.send_button)
+
+        composer_layout.addWidget(composer)
+
+        composer_note = QLabel(
+            "Local AI processing  ·  Conversations stored on your PC"
+        )
+        composer_note.setObjectName("composerNote")
+        composer_note.setAlignment(Qt.AlignCenter)
+        composer_layout.addWidget(composer_note)
+
+        main_layout.addWidget(composer_area)
+
+        root_layout.addWidget(self.sidebar)
+        root_layout.addWidget(main_area, 1)
+
+        self.setCentralWidget(central)
+
+        self.status_label = QLabel(
+            "Connecting to local assistant..."
+        )
+        self.status_label.setObjectName("statusLabel")
+        self.statusBar().addWidget(self.status_label, 1)
+
+    def _apply_theme(self):
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #212121;
+            }
+
+            QWidget {
+                color: #ececec;
+                font-family: "Segoe UI";
+                font-size: 13px;
+            }
+
+            QFrame#sidebar {
+                background-color: #171717;
+                border-right: 1px solid #303030;
+            }
+
+            QLabel#brand {
+                font-size: 24px;
+                font-weight: bold;
+                color: #ffffff;
+            }
+
+            QLabel#brandSubtitle {
+                font-size: 9px;
+                letter-spacing: 2px;
+                color: #888888;
+            }
+
+            QPushButton#newChatButton {
+                background-color: #262626;
+                border: 1px solid #414141;
+                border-radius: 9px;
+                padding: 11px;
+                text-align: left;
+                font-weight: 600;
+            }
+
+            QPushButton#newChatButton:hover {
+                background-color: #333333;
+            }
+
+            QPushButton#newChatButton:disabled {
+                color: #777777;
+            }
+
+            QLabel#sectionLabel {
+                color: #858585;
+                font-size: 10px;
+                font-weight: bold;
+                padding-top: 15px;
+            }
+
+            QLabel#mutedText {
+                color: #777777;
+                font-size: 12px;
+                padding: 6px 2px;
+            }
+
+            QFrame#sidebarDivider {
+                background-color: #333333;
+            }
+
+            QLabel#localLabel {
+                color: #80c99b;
+                font-size: 12px;
+            }
+
+            QWidget#mainArea {
+                background-color: #212121;
+            }
+
+            QFrame#header {
+                background-color: #212121;
+                border-bottom: 1px solid #303030;
+            }
+
+            QLabel#headerTitle {
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            QPushButton#iconButton {
+                background-color: transparent;
+                border: none;
+                border-radius: 8px;
+                font-size: 17px;
+            }
+
+            QPushButton#iconButton:hover {
+                background-color: #333333;
+            }
+
+            QLabel#scopeLabel {
+                color: #c5c5c5;
+                background-color: #303030;
+                border-radius: 8px;
+                padding: 7px 10px;
+                font-size: 11px;
+            }
+
+            QLabel#connectionLabel {
+                color: #80c99b;
+                font-size: 11px;
+            }
+
+            QScrollArea#chatScroll {
+                background-color: #212121;
+                border: none;
+            }
+
+            QWidget#chatContent {
+                background-color: #212121;
+            }
+
+            QLabel#welcomeTitle {
+                font-size: 30px;
+                font-weight: 600;
+                color: #f0f0f0;
+            }
+
+            QLabel#welcomeSubtitle {
+                font-size: 14px;
+                color: #999999;
+            }
+
+            QFrame#userBubble {
+                background-color: #303030;
+                border-radius: 16px;
+            }
+
+            QLabel#assistantMessage {
+                background-color: transparent;
+                color: #eeeeee;
+                font-size: 14px;
+                padding: 10px 0;
+            }
+
+            QLabel#messageText {
+                font-size: 14px;
+                color: #eeeeee;
+                padding: 10px;
+            }
+
+            QFrame#composer {
+                background-color: #303030;
+                border: 1px solid #505050;
+                border-radius: 18px;
+            }
+
+            QPlainTextEdit#messageInput {
+                background-color: transparent;
+                border: none;
+                color: #ffffff;
+                selection-background-color: #555555;
+                font-size: 14px;
+                padding-top: 10px;
+            }
+
+            QPushButton#sendButton {
+                background-color: #eeeeee;
+                color: #222222;
+                border: none;
+                border-radius: 19px;
+                font-size: 21px;
+                font-weight: bold;
+            }
+
+            QPushButton#sendButton:disabled {
+                background-color: #454545;
+                color: #888888;
+            }
+
+            QLabel#composerNote {
+                color: #777777;
+                font-size: 10px;
+            }
+
+            QStatusBar {
+                background-color: #171717;
+                color: #888888;
+                border-top: 1px solid #303030;
+                font-size: 11px;
+            }
+
+            QListWidget#historyList {
+                background-color: transparent;
+                border: none;
+                outline: none;
+                color: #cccccc;
+                font-size: 12px;
+            }
+
+            QListWidget#historyList::item {
+                padding: 10px 8px;
+                border-radius: 7px;
+            }
+
+            QListWidget#historyList::item:hover {
+                background-color: #292929;
+            }
+
+            QListWidget#historyList::item:selected {
+                background-color: #333333;
+                color: white;
+            }
+
+            QComboBox#scopeSelector {
+                color: #c5c5c5;
+                background-color: #303030;
+                border: 1px solid #444444;
+                border-radius: 8px;
+                padding: 7px 10px;
+                min-width: 90px;
+            }
+
+            QComboBox#scopeSelector:hover {
+                background-color: #3a3a3a;
+            }
+
+            QComboBox#scopeSelector::drop-down {
+                border: none;
+                width: 20px;
+            }
+
+            QComboBox#scopeSelector QAbstractItemView {
+                background-color: #303030;
+                color: #eeeeee;
+                selection-background-color: #505050;
+                border: 1px solid #505050;
+            }
+            
+        """)
+
+    def _clear_chat(self):
+        while self.chat_layout.count():
+            item = self.chat_layout.takeAt(0)
+            widget = item.widget()
+
+            if widget is not None:
+                widget.deleteLater()
+
+        self.chat_layout.addStretch()
+
+    def _show_welcome(self):
+        welcome = QWidget()
+        layout = QVBoxLayout(welcome)
+        layout.setAlignment(Qt.AlignCenter)
+        layout.setSpacing(12)
+
+        layout.addStretch()
+
+        logo = QLabel("✦")
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setStyleSheet(
+            "font-size: 42px; color: #b6a4e8;"
+        )
+
+        title = QLabel("How can I help you today?")
+        title.setObjectName("welcomeTitle")
+        title.setAlignment(Qt.AlignCenter)
+
+        subtitle = QLabel(
+            "Your local AI assistant, ready to work with you."
+        )
+        subtitle.setObjectName("welcomeSubtitle")
+        subtitle.setAlignment(Qt.AlignCenter)
+
+        layout.addWidget(logo)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+        layout.addStretch()
+
+        self.chat_layout.insertWidget(
+            self.chat_layout.count() - 1,
+            welcome,
+            1
+        )
+
+
+    def _add_message(self, role, content):
+        row = QWidget()
+        row.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Minimum
+        )
+
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(0)
+
+        message = QLabel(content)
+        message.setWordWrap(True)
+        message.setTextFormat(Qt.PlainText)
+        message.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+
+        if role == "user":
+            # User messages remain in right-aligned bubbles.
+            bubble = QFrame()
+            bubble.setObjectName("userBubble")
+            bubble.setMaximumWidth(700)
+
+            bubble_layout = QVBoxLayout(bubble)
+            bubble_layout.setContentsMargins(8, 5, 8, 5)
+
+            message.setObjectName("messageText")
+            bubble_layout.addWidget(message)
+
+            row_layout.addStretch()
+            row_layout.addWidget(bubble, 0, Qt.AlignRight)
+
+        else:
+            # Assistant responses use the full available width.
+            message.setObjectName("assistantMessage")
+            message.setSizePolicy(
+                QSizePolicy.Expanding,
+                QSizePolicy.Minimum
+            )
+
+            row_layout.addWidget(message, 1)
+
+        self.chat_layout.insertWidget(
+            self.chat_layout.count() - 1,
+            row
+        )
+
+        QTimer.singleShot(
+            0,
+            lambda: self.chat_scroll.verticalScrollBar().setValue(
+                self.chat_scroll.verticalScrollBar().maximum()
+            )
+        )
+
+    def _start_worker(
+        self,
+        operation,
+        message=None,
+        conversation_id=None,
+        scope=None
+    ):
+        if self.worker is not None:
+            return
+
+        self.worker = AssistantWorker(
+            operation,
+            message=message,
+            conversation_id=conversation_id,
+            scope=scope,
+            parent=self
+        )
+
+        self.worker.initialized.connect(
+            self._on_initialized
+        )
+        self.worker.conversation_loaded.connect(
+            self._on_conversation_loaded
+        )
+        self.worker.conversations_updated.connect(
+            self._on_conversations_updated
+        )
+        self.worker.response_ready.connect(
+            self._on_response_ready
+        )
+        self.worker.failed.connect(
+            self._on_worker_failed
+        )
+        self.worker.finished.connect(
+            self._on_worker_finished
+        )
+
+        self.worker.start()
+
+    def _on_initialized(self, conversation_id, scope, history):
+        self._display_conversation(
+            conversation_id,
+            scope,
+            history
+        )
+
+        self.initialized = True
+        self.connection_label.setText("● Connected")
+        self.status_label.setText("Assistant ready.")
+
+        self.new_chat_button.setEnabled(True)
+        self.scope_selector.setEnabled(True)
+        self.history_list.setEnabled(True)
+        self._update_send_button()
+
+        self._clear_chat()
+
+        if history:
+            for item in history:
+                if item["role"] in ("user", "assistant"):
+                    self._add_message(
+                        item["role"],
+                        item["content"]
+                    )
+        else:
+            self._show_welcome()
+
+        self._update_send_button()
+
+    def _on_response_ready(self, response):
+        self._add_message("assistant", response)
+        self.status_label.setText("Ready.")
+
+    def _on_worker_failed(self, error):
+        self._add_message("assistant", error)
+        self.status_label.setText("The operation failed.")
+
+        if not self.initialized:
+            self.connection_label.setText("● Connection failed")
+
+    def _on_worker_finished(self):
+        self.worker = None
+        self.busy = False
+
+        self.message_input.setEnabled(self.initialized)
+        self.new_chat_button.setEnabled(self.initialized)
+        self.scope_selector.setEnabled(self.initialized)
+        self.history_list.setEnabled(self.initialized)
+
+        self._update_send_button()
+
+    def _update_send_button(self):
+        can_send = (
+            self.initialized
+            and not self.busy
+            and bool(self.message_input.toPlainText().strip())
+        )
+        self.send_button.setEnabled(can_send)
+
+    def send_message(self):
+        message = self.message_input.toPlainText().strip()
+
+        if not message or not self.initialized or self.busy:
+            return
+
+        self.message_input.clear()
+        self._add_message("user", message)
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.send_button.setEnabled(False)
+        self.status_label.setText("AI VT is thinking...")
+
+        self._start_worker("message", message)
+
+
+    def _on_conversations_updated(self, conversations):
+        self.history_list.blockSignals(True)
+
+        try:
+            self.history_list.clear()
+            selected_item = None
+
+            for conversation in conversations:
+                title = conversation["title"] or "New conversation"
+
+                item = QListWidgetItem(title)
+                item.setData(
+                    Qt.UserRole,
+                    conversation["id"]
+                )
+                item.setToolTip(
+                    f"Conversation #{conversation['id']} "
+                    f"· {conversation['scope']} scope "
+                    f"· {conversation['message_count']} messages"
+                )
+
+                self.history_list.addItem(item)
+
+                if conversation["id"] == self.conversation_id:
+                    selected_item = item
+
+            if selected_item is not None:
+                self.history_list.setCurrentItem(selected_item)
+
+        finally:
+            self.history_list.blockSignals(False)
+
+
+    def _display_conversation(self, conversation_id, scope, history):
+        self.conversation_id = conversation_id
+        self.conversation_scope = scope
+
+        self.scope_selector.blockSignals(True)
+
+        index = self.scope_selector.findData(scope)
+
+        if index >= 0:
+            self.scope_selector.setCurrentIndex(index)
+
+        self.scope_selector.blockSignals(False)
+
+        self._clear_chat()
+
+        if history:
+            for item in history:
+                if item["role"] in ("user", "assistant"):
+                    self._add_message(
+                        item["role"],
+                        item["content"]
+                    )
+        else:
+            self._show_welcome()
+
+    def _on_conversation_selected(self, item):
+        if self.busy or not self.initialized:
+            return
+
+        conversation_id = item.data(Qt.UserRole)
+
+        if conversation_id is None or conversation_id == self.conversation_id:
+            return
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.history_list.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+
+        self.status_label.setText("Loading conversation...")
+
+        self._start_worker(
+            "load_conversation",
+            conversation_id=conversation_id
+        )
+
+    def _on_conversation_loaded(self, conversation_id, scope, history):
+        self._display_conversation(
+            conversation_id,
+            scope,
+            history
+        )
+
+        self.status_label.setText(
+            f"Conversation #{conversation_id} loaded."
+        )
+
+
+    def new_chat(self):
+        if not self.initialized or self.busy:
+            return
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.history_list.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+
+        self.status_label.setText("Creating new conversation...")
+
+        self._start_worker("new_chat")
+
+
+    def _set_active_conversation_from_history(self, conversation_id, scope, history):
+        self._display_conversation(
+            conversation_id,
+            scope,
+            history
+        )
+
+    def toggle_sidebar(self):
+        self.sidebar_visible = not self.sidebar_visible
+        self.sidebar.setVisible(self.sidebar_visible)
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            self.status_label.setText(
+                "Please wait for the current operation to finish."
+            )
+            event.ignore()
+            return
+
+        event.accept()
+
+    def _on_scope_changed(self, index):
+        if not self.initialized or self.busy or index < 0:
+            return
+
+        selected_scope = self.scope_selector.currentData()
+
+        if selected_scope == self.conversation_scope:
+            return
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.history_list.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+        self.scope_selector.setEnabled(False)
+
+        self.status_label.setText(
+            f"Starting a new {selected_scope} conversation..."
+        )
+
+        self._start_worker(
+            "change_scope",
+            scope=selected_scope
+        )
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("AI VT Assistant")
+
+    window = ChatWindow()
+    window.show()
+
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

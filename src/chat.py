@@ -502,7 +502,13 @@ def run_automatic_memory_if_allowed(user_input, scope=None):
     return True
 
 
-def answer_question(user_input):
+def answer_question(
+    user_input,
+    *,
+    print_response=True,
+    speak_response=True,
+    on_response=None
+):
     """
     Generate an answer using conversation history,
     current long-term memories and historical memories.
@@ -581,7 +587,14 @@ def answer_question(user_input):
             "content": answer
         })
 
-        print(f"\nAI: {answer}\n")
+        if print_response:
+            print(f"\nAI: {answer}\n")
+
+        if on_response is not None:
+            try:
+                on_response(answer)
+            except Exception:
+                log_warning("response callback")
 
         # Persist the original user message and assistant response.
         _persist_conversation_exchange(
@@ -595,18 +608,19 @@ def answer_question(user_input):
         )
 
         # Speak the response using Pocket TTS.
-        try:
+        if speak_response:
             try:
-                from .voice_output import speak
-            except ImportError:
-                from voice_output import speak
+                try:
+                    from .voice_output import speak
+                except ImportError:
+                    from voice_output import speak
 
-            speak(answer)
+                speak(answer)
 
-        except Exception as voice_error:
-            log_warning("voice output")
+            except Exception as voice_error:
+                log_warning("voice output")
 
-            print(f"[Voice output warning] {voice_error}")
+                print(f"[Voice output warning] {voice_error}")
 
         return True
 
