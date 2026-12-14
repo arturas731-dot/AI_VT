@@ -98,31 +98,42 @@ The assistant's core functionality has been implemented.
 
 # Phase 2 — Architecture stabilization and reliability
 
-**Status: Current priority**
+**Status: Completed**
 
-Before introducing major new capabilities, verify that the existing implementation remains reliable and easy to maintain.
+The existing assistant architecture and core workflows have been reviewed and tested.
 
-### Tasks
+### Completed tasks
 
-- [x] Create \`docs/ARCHITECTURE.md\`.
-- [x] Create \`docs/ROADMAP.md\`.
-- [ ] Review module dependencies and compatibility wrappers.
-- [ ] Identify unnecessary duplicate logic and circular-import risks.
-- [ ] Verify startup and shutdown behavior.
-- [ ] Test a complete typed conversation.
-- [ ] Test continuous voice interaction and interruption.
-- [ ] Test memory persistence after restarting the application.
-- [ ] Test PC actions and their confirmation safeguards.
-- [ ] Review error messages and recovery behavior.
-- [ ] Improve logging and diagnostics where needed.
+- [x] Create `docs/ARCHITECTURE.md`.
+- [x] Create `docs/ROADMAP.md`.
+- [x] Review module dependencies and compatibility wrappers.
+- [x] Review duplicate logic and circular-import risks.
+- [x] Remove duplicate input policy definitions and improve module separation.
+- [x] Verify startup and shutdown behavior.
+- [x] Test complete typed conversations.
+- [x] Test continuous voice interaction and interruption.
+- [x] Test memory persistence after restarting the application.
+- [x] Test PC actions and confirmation safeguards.
+- [x] Review error handling and recovery behavior.
+- [x] Add local rotating error and warning logging.
 
-**Completion criteria:** The application starts reliably, its important workflows work together, and the architecture is documented.
+### Reliability improvements
+
+- Separated shared input safety policies into `input_policy.py`.
+- Improved error handling when response context retrieval fails.
+- Added regression tests for context retrieval failures.
+- Added `diagnostics.py` for local rotating logs.
+- Verified that logs do not record exception messages or private conversation contents.
+
+**Outcome:** The assistant has a reviewed modular architecture, tested core workflows, improved error recovery and local diagnostics.
+
+**Completion criteria: Met.**
 
 ---
 
 # Phase 3 — Basic text chat GUI
 
-**Status: Planned — first visible milestone after Phase 2**
+**Status: In progress — current development phase**
 
 Build a simple Windows desktop chat interface so the assistant can be used without the terminal.
 

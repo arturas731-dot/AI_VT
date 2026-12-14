@@ -174,7 +174,7 @@ Important runtime locations:
 | \`data/\` | Approved user documents |
 | \`models/whisper/\` | Cached speech recognition model |
 | \`assets/avatar/\` | Avatar images and related assets |
-| \`logs/\` | Reserved runtime log directory |
+| `logs/assistant.log` | Rotating local diagnostics log (errors and warnings only; excludes exception messages and conversation contents) |
 
 Runtime databases, personal documents, credentials and downloaded model files must not be committed to Git.
 
