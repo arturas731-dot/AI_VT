@@ -85,16 +85,29 @@ CONFIRMED_ACTIONS = {
 }
 
 
-def _get_confirmation(voice_mode, listen_once):
+
+def _get_confirmation(
+    voice_mode,
+    listen_once,
+    confirmation_callback=None,
+    prompt=None
+):
     """Ask the user to confirm a potentially disruptive PC action."""
 
-    if voice_mode:
+    if confirmation_callback is not None:
+        confirmation = confirmation_callback(
+            prompt or "Allow this action?"
+        )
+
+    elif voice_mode:
         print("AI: Say yes to allow this action, or no to cancel.")
         confirmation = listen_once()
+
     else:
         confirmation = input("AI: Allow this action? (yes/no): ")
 
     return normalize_command_text(confirmation or "")
+
 
 
 def _click_text_control(
@@ -102,7 +115,8 @@ def _click_text_control(
     control_text,
     occurrence,
     voice_mode,
-    listen_once
+    listen_once,
+    manual_ack_callback=None
 ):
     """Recheck an OCR target and click it after the window is focused."""
 
@@ -180,12 +194,23 @@ def _click_text_control(
                 "Then acknowledge completion below."
             )
 
-            if voice_mode:
+            if manual_ack_callback is not None:
+                manual_ack = manual_ack_callback(
+                    f"Windows blocked automatic clicking.\n\n"
+                    f"Target window: {target}\n"
+                    f"Control: {control_text}\n"
+                    f"Coordinates: ({fresh_x}, {fresh_y})\n\n"
+                    "Physically click the requested control, "
+                    "then confirm completion."
+                )
+
+            elif voice_mode:
                 print(
                     "AI: Say 'done' after clicking, "
                     "or say 'cancel'."
                 )
                 manual_ack = listen_once() or ""
+
             else:
                 manual_ack = input(
                     f"AI: Move to ({fresh_x}, {fresh_y}) if needed, "
@@ -224,7 +249,9 @@ def handle_pc_command(
     active_conversation_scope,
     voice_mode,
     listen_once,
-    model
+    model,
+    confirmation_callback=None,
+    manual_ack_callback=None
 ):
     """Handle PC commands and return whether the input was consumed."""
 
@@ -440,7 +467,43 @@ def handle_pc_command(
     else:
         print(f"Target: {target}")
 
-    confirmation = _get_confirmation(voice_mode, listen_once)
+    confirmation_details = [
+        "The assistant wants to perform a PC action.",
+        f"Action: {action}",
+        f"Target: {target}"
+    ]
+
+    if action == "click_mouse":
+        confirmation_details.extend([
+            f"Coordinates: ({x}, {y})",
+            f"Mouse button: {button}",
+            f"Number of clicks: {clicks}"
+        ])
+
+    elif action == "type_text":
+        confirmation_details.append(
+            f"Exact text to type: {text_to_type}"
+        )
+
+    elif action == "press_key":
+        confirmation_details.append(
+            f"Key to press: {key}"
+        )
+
+    elif action == "click_text_control":
+        confirmation_details.extend([
+            f"Visible text: {control_text}",
+            f"Coordinates: ({x}, {y})"
+        ])
+
+    confirmation_prompt = "\n".join(confirmation_details)
+
+    confirmation = _get_confirmation(
+        voice_mode,
+        listen_once,
+        confirmation_callback=confirmation_callback,
+        prompt=confirmation_prompt
+    )
 
     if confirmation != "yes":
         print("AI: Action cancelled.\n")
@@ -480,7 +543,8 @@ def handle_pc_command(
             control_text,
             occurrence,
             voice_mode,
-            listen_once
+            listen_once,
+            manual_ack_callback=manual_ack_callback
         )
 
     elif action == "type_text":

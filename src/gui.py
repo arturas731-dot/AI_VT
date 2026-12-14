@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QComboBox,
+    QMessageBox,
 )
 
 try:
@@ -51,6 +52,7 @@ class ChatWindow(QMainWindow):
         self.initialized = False
         self.busy = False
         self.worker = None
+        self._confirmation_dialogs = {}
         self.conversation_id = None
         self.conversation_scope = None
 
@@ -486,7 +488,7 @@ class ChatWindow(QMainWindow):
                 selection-background-color: #505050;
                 border: 1px solid #505050;
             }
-            
+
         """)
 
     def _clear_chat(self):
@@ -626,6 +628,13 @@ class ChatWindow(QMainWindow):
         self.worker.finished.connect(
             self._on_worker_finished
         )
+        self.worker.confirmation_requested.connect(
+            self._show_confirmation_dialog
+        )
+
+        self.worker.confirmation_expired.connect(
+            self._on_confirmation_expired
+        )
 
         self.worker.start()
 
@@ -680,6 +689,102 @@ class ChatWindow(QMainWindow):
         self.history_list.setEnabled(self.initialized)
 
         self._update_send_button()
+
+
+    def _show_confirmation_dialog(self, prompt, request):
+        """Display a confirmation dialog requested by the worker."""
+
+        is_manual = request.get("allow_target_interaction", False)
+
+        dialog = QMessageBox(self)
+
+        dialog.setWindowTitle(
+            "Manual action acknowledgement"
+            if is_manual else "Confirm PC action"
+        )
+
+        dialog.setIcon(
+            QMessageBox.Icon.Information
+            if is_manual else QMessageBox.Icon.Warning
+        )
+
+        dialog.setText(prompt)
+
+        dialog.setStandardButtons(
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+        )
+
+        yes_button = dialog.button(QMessageBox.StandardButton.Yes)
+        no_button = dialog.button(QMessageBox.StandardButton.No)
+
+        if is_manual:
+            yes_button.setText("I completed the action")
+            no_button.setText("Cancel")
+        else:
+            yes_button.setText("Allow")
+            no_button.setText("Cancel")
+
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        dialog.setEscapeButton(QMessageBox.StandardButton.No)
+
+        # Blocks this application, but not external applications.
+        dialog.setWindowModality(Qt.ApplicationModal)
+
+        # Keep manual acknowledgement visible while interacting
+        # with another application.
+        if is_manual:
+            dialog.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+
+        request_id = id(request)
+
+        self._confirmation_dialogs[request_id] = dialog
+
+        dialog.finished.connect(
+            lambda result, key=request_id, req=request:
+                self._finish_confirmation(key, req, result)
+        )
+
+        dialog.show()
+
+
+    def _finish_confirmation(self, request_id, request, result):
+        """Return the user's decision to the waiting worker."""
+
+        dialog = self._confirmation_dialogs.pop(
+            request_id,
+            None
+        )
+
+        with request["lock"]:
+            if not request["expired"]:
+                request["approved"] = (
+                    result == int(QMessageBox.StandardButton.Yes)
+                )
+            else:
+                request["approved"] = False
+
+            request["event"].set()
+
+        if dialog is not None:
+            dialog.deleteLater()
+
+
+    def _on_confirmation_expired(self, request):
+        """Close a confirmation dialog after its timeout."""
+
+        request_id = id(request)
+
+        dialog = self._confirmation_dialogs.pop(
+            request_id,
+            None
+        )
+
+        if dialog is not None:
+            dialog.blockSignals(True)
+            dialog.close()
+            dialog.deleteLater()
+
 
     def _update_send_button(self):
         can_send = (

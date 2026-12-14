@@ -1,3 +1,6 @@
+import io
+from contextlib import redirect_stdout
+from threading import Event, Lock
 
 from PySide6.QtCore import QThread, Signal
 
@@ -15,6 +18,8 @@ class AssistantWorker(QThread):
     conversations_updated = Signal(list)
     response_ready = Signal(str)
     failed = Signal(str)
+    confirmation_requested = Signal(str, object)
+    confirmation_expired = Signal(object)
 
     def __init__(
         self,
@@ -149,26 +154,164 @@ class AssistantWorker(QThread):
 
         self._emit_active_conversation()
 
+
+    def _request_gui_confirmation(
+        self,
+        prompt,
+        allow_target_interaction=False
+    ):
+        """Request confirmation from the GUI thread."""
+
+        event = Event()
+        lock = Lock()
+
+        request = {
+            "event": event,
+            "lock": lock,
+            "approved": False,
+            "expired": False,
+            "allow_target_interaction": allow_target_interaction
+        }
+
+        self.confirmation_requested.emit(prompt, request)
+
+        if not event.wait(timeout=300):
+            with lock:
+                # Handle a response arriving at the timeout boundary.
+                if event.is_set():
+                    return "yes" if request["approved"] else "no"
+
+                request["expired"] = True
+                request["approved"] = False
+
+            self.confirmation_expired.emit(request)
+            return "no"
+
+        with lock:
+            return "yes" if request["approved"] else "no"
+
+
     def _process_message(self):
         message = (self.message or "").strip()
 
         if not message:
             return
 
-        if message.startswith("/"):
+        # HELP
+        if message == "/help":
             self.response_ready.emit(
-                "Special commands are not available in the GUI yet. "
-                "The terminal interface remains available for these."
+                assistant_chat.get_help_text()
             )
             return
 
-        if assistant_chat.might_be_pc_request(message):
+        # SHOW CURRENT SCOPE
+        if message == "/scope":
             self.response_ready.emit(
-                "PC-control requests are not enabled in the GUI yet. "
-                "Please use the terminal interface for these actions."
+                f"Current conversation scope: "
+                f"{assistant_chat.active_conversation_scope}\n\n"
+                "Available scopes:\n"
+                "- personal: Personal memories and project files\n"
+                "- project: Project files, without personal memories\n"
+                "- test: No personal memories or project files"
             )
             return
 
+        # CHANGE SCOPE
+        if message.startswith("/scope "):
+            requested_scope = message[7:].strip().lower()
+
+            if requested_scope not in assistant_chat.CONVERSATION_SCOPES:
+                self.response_ready.emit(
+                    "Invalid scope. Choose personal, project or test."
+                )
+                return
+
+            if requested_scope == assistant_chat.active_conversation_scope:
+                self.response_ready.emit(
+                    f"Already using the {requested_scope} scope."
+                )
+                return
+
+            self._create_conversation(scope=requested_scope)
+
+            self.response_ready.emit(
+                f"Started a new conversation using the "
+                f"{requested_scope} scope."
+            )
+            return
+
+        # REUSE EXISTING CONVERSATION COMMANDS
+        previous_conversation_id = (
+            assistant_chat.active_conversation_id
+        )
+
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            handled = assistant_chat.handle_conversation_command(
+                message
+            )
+
+        if handled:
+            if (
+                assistant_chat.active_conversation_id
+                != previous_conversation_id
+            ):
+                self._emit_active_conversation()
+
+            result = output.getvalue().strip()
+
+            self.response_ready.emit(
+                result or "Conversation command completed."
+            )
+            return
+
+        # REUSE EXISTING FILE COMMANDS
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            handled = assistant_chat.handle_file_command(message)
+
+        if handled:
+            result = output.getvalue().strip()
+
+            self.response_ready.emit(
+                result or "File command completed."
+            )
+            return
+
+        # PC COMMANDS AND NATURAL-LANGUAGE PC CONTROL
+        pc_output = io.StringIO()
+
+        with redirect_stdout(pc_output):
+            handled = assistant_chat.handle_pc_command(
+                message,
+                active_conversation_scope=(
+                    assistant_chat.active_conversation_scope
+                ),
+                voice_mode=False,
+                listen_once=lambda: "",
+                model=assistant_chat.MODEL,
+                confirmation_callback=self._request_gui_confirmation,
+                manual_ack_callback=lambda prompt: (
+                    self._request_gui_confirmation(
+                        prompt,
+                        allow_target_interaction=True
+                    )
+                )
+            )
+
+        if handled:
+            result = pc_output.getvalue().strip()
+
+            self.response_ready.emit(
+                result or "PC command completed."
+            )
+
+            self._emit_conversation_list()
+            return
+
+        # NORMAL CONVERSATION
         response = []
 
         success = assistant_chat.answer_question(
