@@ -1055,5 +1055,49 @@ class ChatHistoryTests(unittest.TestCase):
             history_before
         )
 
+    def test_search_conversations_matches_titles(self):
+        matching_id = self.history.create_conversation(
+            "ORION project planning"
+        )
+        self.history.create_conversation("General discussion")
+
+        results = self.history.search_conversations("ORION")
+
+        self.assertEqual(
+            [item["id"] for item in results],
+            [matching_id]
+        )
+
+    def test_search_conversations_matches_message_content(self):
+        matching_id = self.history.create_conversation(
+            "General discussion"
+        )
+
+        self.history.add_exchange(
+            matching_id,
+            "What is the ORION archive retention?",
+            "The retention period is 45 days."
+        )
+
+        self.history.create_conversation("Unrelated conversation")
+
+        results = self.history.search_conversations("ORION archive")
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["id"], matching_id)
+        self.assertEqual(results[0]["message_count"], 2)
+
+    def test_search_conversations_handles_empty_queries_and_invalid_limits(self):
+        self.assertEqual(
+            self.history.search_conversations(" "),
+            []
+        )
+
+        with self.assertRaises(ValueError):
+            self.history.search_conversations("ORION", limit=0)
+
+        with self.assertRaises(ValueError):
+            self.history.search_conversations("ORION", limit=True)
+
 if __name__ == "__main__":
     unittest.main()

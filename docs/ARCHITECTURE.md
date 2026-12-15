@@ -220,7 +220,10 @@ Supported operations include:
 - Generating conversation titles.
 - Displaying long titles safely within the sidebar.
 
-Conversation search is not yet implemented.
+Conversation search is implemented using local SQLite queries. It searches
+conversation titles and saved message contents using literal text matching.
+Semantic conversation search and matching-message highlighting are not
+currently implemented.
 
 The latest complete user/assistant exchange can be edited or regenerated.
 Replacement updates the existing message records rather than appending

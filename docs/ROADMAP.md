@@ -195,7 +195,7 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 - [x] Truncate long titles visually while keeping the full title available in a tooltip.
 - [x] Improve conversation selection and navigation.
 - [x] Improve the appearance of the sidebar and its controls.
-- [ ] Add conversation search.
+- [x] Add conversation search.
 
 ### 3.3 — ChatGPT-style message formatting
 
@@ -259,6 +259,7 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 - [ ] Test cancellation and streaming when implemented.
 - [x] Run the complete test suite.
 - [x] Verify existing assistant functionality remains intact through regression testing.
+- [x] Manually verify conversation title search, message-content search, clearing and opening results.
 
 **Completion criteria:** The user can comfortably use the desktop GUI as the primary text-chat interface. Conversations can be managed conveniently, long titles fit the sidebar, and technical answers display with readable Markdown and properly formatted code blocks. Existing memory, file, PC-control, scope and conversation functionality remains intact.
 

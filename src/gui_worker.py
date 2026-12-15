@@ -26,6 +26,8 @@ class AssistantWorker(QThread):
     confirmation_expired = Signal(object)
     conversation_renamed = Signal(int, str)
     conversation_deleted = Signal(int, bool)
+    search_results = Signal(str, list)
+    search_failed = Signal(str, str)
 
     def __init__(
         self,
@@ -59,6 +61,12 @@ class AssistantWorker(QThread):
             elif self.operation == "load_conversation":
                 self._load_conversation()
 
+            elif self.operation == "search_conversations":
+                self._search_conversations()
+
+            elif self.operation == "refresh_conversations":
+                self._emit_conversation_list()
+
             elif self.operation == "rename_conversation":
                 self._rename_conversation()
 
@@ -89,6 +97,29 @@ class AssistantWorker(QThread):
             )
         )
         self.conversations_updated.emit(conversations)
+
+    def _search_conversations(self):
+        """Search conversations without blocking the GUI thread."""
+
+        query = (self.message or "").strip()
+
+        try:
+            results = (
+                assistant_chat.conversation_store.search_conversations(
+                    query,
+                    limit=30
+                )
+            )
+
+            self.search_results.emit(query, results)
+
+        except Exception as error:
+            assistant_chat.log_error("conversation search", error)
+
+            self.search_failed.emit(
+                query,
+                "Conversation search failed. Check logs/assistant.log."
+            )
 
     def _update_generated_conversation_title(self):
         """Generate a short topic title from the first two user messages."""

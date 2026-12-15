@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QLineEdit,
     QMainWindow,
     QPushButton,
     QPlainTextEdit,
@@ -61,12 +62,23 @@ class ChatWindow(QMainWindow):
         self._confirmation_dialogs = {}
         self.conversation_id = None
         self.conversation_scope = None
+        self._last_search_query = None
 
         self.setWindowTitle("AI VT Assistant")
         self.setMinimumSize(760, 560)
         self.resize(1120, 760)
 
         self._build_interface()
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(350)
+        self._search_timer.timeout.connect(
+            self._run_conversation_search
+        )
+
+        self.search_input.textChanged.connect(
+            self._on_search_text_changed
+        )
         self._apply_theme()
         self._show_welcome()
 
@@ -106,9 +118,18 @@ class ChatWindow(QMainWindow):
         self.new_chat_button.setEnabled(False)
         sidebar_layout.addWidget(self.new_chat_button)
 
-        history_label = QLabel("RECENT CONVERSATIONS")
-        history_label.setObjectName("sectionLabel")
-        sidebar_layout.addWidget(history_label)
+        self.history_label = QLabel("RECENT CONVERSATIONS")
+        self.history_label.setObjectName("sectionLabel")
+        sidebar_layout.addWidget(self.history_label)
+
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName("conversationSearch")
+        self.search_input.setPlaceholderText(
+            "Search conversations..."
+        )
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.setEnabled(False)
+        sidebar_layout.addWidget(self.search_input)
 
         self.history_list = QListWidget()
         self.history_list.setObjectName("historyList")
@@ -460,6 +481,23 @@ class ChatWindow(QMainWindow):
                 font-size: 11px;
             }
 
+            QLineEdit#conversationSearch {
+                background-color: #262626;
+                border: 1px solid #414141;
+                border-radius: 8px;
+                padding: 8px 10px;
+                color: #eeeeee;
+                font-size: 12px;
+            }
+
+            QLineEdit#conversationSearch:focus {
+                border: 1px solid #777777;
+            }
+
+            QLineEdit#conversationSearch:disabled {
+                color: #777777;
+            }
+
             QListWidget#historyList {
                 background-color: transparent;
                 border: none;
@@ -784,6 +822,12 @@ class ChatWindow(QMainWindow):
         self.worker.conversations_updated.connect(
             self._on_conversations_updated
         )
+        self.worker.search_results.connect(
+            self._on_search_results
+        )
+        self.worker.search_failed.connect(
+            self._on_search_failed
+        )
         self.worker.response_ready.connect(
             self._on_response_ready
         )
@@ -821,7 +865,7 @@ class ChatWindow(QMainWindow):
         self.initialized = True
         self.connection_label.setText("● Connected")
         self.status_label.setText("Assistant ready.")
-
+        self.search_input.setEnabled(True)
         self.new_chat_button.setEnabled(True)
         self.scope_selector.setEnabled(True)
         self.history_list.setEnabled(True)
@@ -850,6 +894,11 @@ class ChatWindow(QMainWindow):
 
         self._update_send_button()
 
+        if (
+            self.initialized
+            and self.search_input.text().strip() != self._last_search_query
+        ):
+            self._search_timer.start(0)
 
     def _show_confirmation_dialog(self, prompt, request):
         """Display a confirmation dialog requested by the worker."""
@@ -973,6 +1022,36 @@ class ChatWindow(QMainWindow):
 
 
     def _on_conversations_updated(self, conversations):
+        query = self.search_input.text().strip()
+
+        # Keep search results visible when background operations
+        # refresh the normal conversation list.
+        if query:
+            self._last_search_query = None
+            self._search_timer.start(0)
+            return
+
+        self.history_label.setText("RECENT CONVERSATIONS")
+        self._populate_conversation_list(conversations)
+
+    def _on_search_results(self, query, conversations):
+        # Ignore results from an older search.
+        if query != self.search_input.text().strip():
+            return
+
+        if conversations:
+            self.history_label.setText("SEARCH RESULTS")
+        else:
+            self.history_label.setText("NO MATCHING CONVERSATIONS")
+
+        self._populate_conversation_list(conversations)
+
+        self.status_label.setText(
+            f"{len(conversations)} conversation(s) found."
+            if query else "Recent conversations."
+        )
+
+    def _populate_conversation_list(self, conversations):
         self.history_list.blockSignals(True)
 
         try:
@@ -984,13 +1063,9 @@ class ChatWindow(QMainWindow):
 
                 item = QListWidgetItem(title)
 
-                # Store the conversation ID so clicking can load it.
                 item.setData(Qt.UserRole, conversation["id"])
-
-                # Preserve the complete title separately.
                 item.setData(Qt.UserRole + 1, title)
 
-                # Show the full title and conversation details on hover.
                 item.setToolTip(
                     f"{title}\n\n"
                     f"Conversation #{conversation['id']}\n"
@@ -1010,6 +1085,35 @@ class ChatWindow(QMainWindow):
         finally:
             self.history_list.blockSignals(False)
 
+    def _on_search_text_changed(self, text):
+        self._search_timer.start()
+
+    def _run_conversation_search(self):
+        if not self.initialized or self.busy or self.worker is not None:
+            return
+
+        query = self.search_input.text().strip()
+
+        self.busy = True
+        self.message_input.setEnabled(False)
+        self.send_button.setEnabled(False)
+        self.new_chat_button.setEnabled(False)
+        self.scope_selector.setEnabled(False)
+        self.history_list.setEnabled(False)
+
+        self._last_search_query = query
+
+        if query:
+            self.status_label.setText("Searching conversations...")
+            operation = "search_conversations"
+        else:
+            self.status_label.setText("Loading recent conversations...")
+            operation = "refresh_conversations"
+
+        self._start_worker(
+            operation,
+            message=query
+        )
 
     def _display_conversation(self, conversation_id, scope, history):
         self.conversation_id = conversation_id
@@ -1252,6 +1356,13 @@ class ChatWindow(QMainWindow):
             )
         else:
             self.status_label.setText("Conversation deleted.")
+
+    def _on_search_failed(self, query, error):
+        if query != self.search_input.text().strip():
+            return
+
+        self.history_label.setText("SEARCH FAILED")
+        self.status_label.setText(error)
 
 def main():
     app = QApplication(sys.argv)

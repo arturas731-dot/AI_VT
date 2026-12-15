@@ -783,6 +783,54 @@ class ChatHistory:
 
             return [dict(row) for row in rows]
 
+    def search_conversations(self, query, limit=30):
+        """Find conversations by title or message content."""
+
+        if not isinstance(query, str) or not query.strip():
+            return []
+
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or limit < 1
+        ):
+            raise ValueError(
+                "Search limit must be a positive integer."
+            )
+
+        escaped = (
+            query.strip()
+            .replace("!", "!!")
+            .replace("%", "!%")
+            .replace("_", "!_")
+        )
+        pattern = f"%{escaped}%"
+
+        with self._connection() as db:
+            rows = db.execute("""
+                SELECT
+                    c.id,
+                    c.title,
+                    c.created_at,
+                    c.updated_at,
+                    c.scope,
+                    COUNT(m.id) AS message_count
+                FROM conversations AS c
+                LEFT JOIN conversation_messages AS m
+                    ON m.conversation_id = c.id
+                WHERE c.title LIKE ? ESCAPE '!'
+                   OR EXISTS (
+                       SELECT 1
+                       FROM conversation_messages AS matching
+                       WHERE matching.conversation_id = c.id
+                         AND matching.content LIKE ? ESCAPE '!'
+                   )
+                GROUP BY c.id
+                ORDER BY c.updated_at DESC, c.id DESC
+                LIMIT ?
+            """, (pattern, pattern, limit)).fetchall()
+
+            return [dict(row) for row in rows]
 
     def search_conversation_messages(
         self,

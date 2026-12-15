@@ -32,10 +32,10 @@ Implemented:
 - Conversation creation, switching, renaming, deletion and generated titles.
 - Markdown rendering, syntax-highlighted code blocks and copy controls.
 - Editing the latest user message and regenerating the latest assistant response.
+- Local conversation search across conversation titles and saved messages.
 
 Not yet implemented:
 
-- Conversation search in the GUI.
 - Streaming responses and safe generation cancellation.
 - Local file attachments and drag-and-drop support in the GUI.
 - Wake-word detection.
@@ -69,6 +69,8 @@ Known current limitations:
   the desktop GUI.
 - The GUI currently displays completed responses rather than progressively
   streaming generated text.
+- Conversation search currently uses literal text matching rather than semantic search.
+- Search results identify matching conversations but do not highlight matching messages.
 
 ## Development roadmap
 
