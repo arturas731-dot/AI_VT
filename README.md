@@ -34,6 +34,9 @@ Implemented:
 - Editing the latest user message and regenerating the latest assistant response.
 - Local conversation search across conversation titles and saved messages.
 - An adaptive chat composer with automatic resizing and convenient keyboard shortcuts.
+- Slash-command suggestions derived from the existing command reference,
+  with keyboard and mouse selection.
+- Send-button state that distinguishes ready and active processing.
 
 Not yet implemented:
 
@@ -43,7 +46,7 @@ Not yet implemented:
 - Phoneme-level lip synchronization.
 - Advanced avatar expressions and animation.
 - Expanded desktop settings and memory-management controls.
-- Autonomous code modification and self-development.
+- A controlled, user-approved programming and code-change workflow.
 
 Known current limitations:
 
@@ -66,10 +69,9 @@ Known current limitations:
 - Conversation titles are generated from the first user message and limited
   to 60 characters. Long sidebar titles are visually truncated, with the
   full title available in a tooltip.
-- Conversation search and streaming responses are not yet implemented in
-  the desktop GUI.
 - The GUI currently displays completed responses rather than progressively
-  streaming generated text.
+  streaming generated text. Ollama streaming and safe generation
+  cancellation are not yet implemented.
 - Conversation search currently uses literal text matching rather than semantic search.
 - Search results identify matching conversations but do not highlight matching messages.
 
@@ -80,12 +82,12 @@ Development is organized into several phases:
 After completing Phase 3, Phase 7 becomes the next priority, ahead of Phases 4–6.
 
 1. Core assistant foundation — completed.
-2. Architecture stabilization and reliability.
-3. Advanced text chat GUI.
-4. Better voice interaction.
-5. VTuber avatar improvements.
-6. Advanced desktop interface.
-7. Advanced programming assistant.
+2. Architecture stabilization and reliability — completed.
+3. Advanced text chat GUI — in progress.
+4. Better voice interaction — planned.
+5. VTuber avatar improvements — planned.
+6. Advanced desktop interface — planned.
+7. Advanced programming assistant — next priority after Phase 3.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the
 complete development plan.

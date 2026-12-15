@@ -57,6 +57,38 @@ NOTES
   Voice recognition currently uses English Faster-Whisper.
 """
 
+def get_slash_command_suggestions():
+    """Return unique slash commands and descriptions from the help text."""
+
+    suggestions = []
+    seen = set()
+
+    for line in get_help_text().splitlines():
+        line = line.strip()
+
+        if not line.startswith("/"):
+            continue
+
+        parts = [
+            part.strip()
+            for part in line.split("  ")
+            if part.strip()
+        ]
+
+        if not parts:
+            continue
+
+        command = parts[0].split(maxsplit=1)[0]
+
+        if command in seen:
+            continue
+
+        seen.add(command)
+
+        description = parts[-1] if len(parts) > 1 else ""
+        suggestions.append((command, description))
+
+    return suggestions
 
 def normalize_command_text(text):
     """Normalize spoken or typed commands."""

@@ -2,7 +2,7 @@
 import sys
 
 from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -34,6 +34,11 @@ try:
 except ImportError:
     from gui_messages import MarkdownMessageWidget
 
+try:
+    from .chat_commands import get_slash_command_suggestions
+except ImportError:
+    from chat_commands import get_slash_command_suggestions
+
 class MessageInput(QPlainTextEdit):
     """Chat input with automatic line-by-line resizing."""
 
@@ -42,8 +47,16 @@ class MessageInput(QPlainTextEdit):
 
     send_requested = Signal()
 
+    suggestion_previous_requested = Signal()
+    suggestion_next_requested = Signal()
+    suggestion_accept_requested = Signal()
+    suggestion_enter_requested = Signal()
+    suggestion_dismiss_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
+
+        self.command_suggestions_visible = False
 
         self.setLineWrapMode(
             QPlainTextEdit.LineWrapMode.WidgetWidth
@@ -94,10 +107,15 @@ class MessageInput(QPlainTextEdit):
             line_count += max(1, layout.lineCount())
             block = block.next()
 
+        line_height = max(
+            22,
+            self.fontMetrics().lineSpacing()
+        )
+
         target_height = min(
             self.MAX_HEIGHT,
             self.MIN_HEIGHT
-            + (line_count - 1) * self.LINE_HEIGHT
+            + (line_count - 1) * line_height
         )
 
         if self.height() != target_height:
@@ -114,7 +132,39 @@ class MessageInput(QPlainTextEdit):
         super().resizeEvent(event)
         self._schedule_height_update()
 
+    def set_command_suggestions_visible(self, visible):
+        self.command_suggestions_visible = visible
+
     def keyPressEvent(self, event):
+        if self.command_suggestions_visible:
+            if event.key() == Qt.Key_Up:
+                self.suggestion_previous_requested.emit()
+                event.accept()
+                return
+
+            if event.key() == Qt.Key_Down:
+                self.suggestion_next_requested.emit()
+                event.accept()
+                return
+
+            if event.key() == Qt.Key_Tab:
+                self.suggestion_accept_requested.emit()
+                event.accept()
+                return
+
+            if event.key() == Qt.Key_Escape:
+                self.suggestion_dismiss_requested.emit()
+                event.accept()
+                return
+
+            if (
+                event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and not event.modifiers() & Qt.ShiftModifier
+            ):
+                self.suggestion_enter_requested.emit()
+                event.accept()
+                return
+
         if (
             event.key() in (Qt.Key_Return, Qt.Key_Enter)
             and not event.modifiers() & Qt.ShiftModifier
@@ -138,6 +188,10 @@ class ChatWindow(QMainWindow):
         self.conversation_id = None
         self.conversation_scope = None
         self._last_search_query = None
+
+        self.command_suggestions_data = (
+            get_slash_command_suggestions()
+        )
 
         self.setWindowTitle("AI VT Assistant")
         self.setMinimumSize(760, 560)
@@ -366,9 +420,49 @@ class ChatWindow(QMainWindow):
             self._update_send_button
         )
 
+        self.message_input.textChanged.connect(
+            self._update_command_suggestions
+        )
+
+        self.message_input.suggestion_previous_requested.connect(
+            self._move_command_suggestion_up
+        )
+        self.message_input.suggestion_next_requested.connect(
+            self._move_command_suggestion_down
+        )
+        self.message_input.suggestion_accept_requested.connect(
+            self._accept_command_suggestion
+        )
+        self.message_input.suggestion_enter_requested.connect(
+            self._handle_command_suggestion_enter
+        )
+        self.message_input.suggestion_dismiss_requested.connect(
+            self._hide_command_suggestions
+        )
+
         inner_layout.addWidget(self.message_input, 1)
         inner_layout.addWidget(self.send_button)
 
+        self.command_suggestions = QListWidget(composer_area)
+        self.command_suggestions.setObjectName("commandSuggestions")
+        self.command_suggestions.setMaximumHeight(176)
+        self.command_suggestions.setSpacing(2)
+        self.command_suggestions.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.command_suggestions.setFocusPolicy(
+            Qt.FocusPolicy.NoFocus
+        )
+        self.command_suggestions.setTextElideMode(
+            Qt.TextElideMode.ElideRight
+        )
+        self.command_suggestions.hide()
+
+        self.command_suggestions.itemClicked.connect(
+            self._select_command_suggestion_item
+        )
+
+        composer_layout.addWidget(self.command_suggestions)
         composer_layout.addWidget(composer)
 
         composer_note = QLabel(
@@ -539,6 +633,29 @@ class ChatWindow(QMainWindow):
                 background-color: #303030;
                 border: 1px solid #505050;
                 border-radius: 18px;
+            }
+
+            QListWidget#commandSuggestions {
+                background-color: #262626;
+                border: 1px solid #444444;
+                border-radius: 10px;
+                padding: 5px;
+                outline: none;
+                color: #eeeeee;
+            }
+
+            QListWidget#commandSuggestions::item {
+                padding: 4px 10px;
+                border-radius: 6px;
+            }
+
+            QListWidget#commandSuggestions::item:selected {
+                background-color: #424242;
+                color: #ffffff;
+            }
+
+            QListWidget#commandSuggestions::item:hover {
+                background-color: #383838;
             }
 
             QPlainTextEdit#messageInput {
@@ -876,6 +993,7 @@ class ChatWindow(QMainWindow):
             return
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.send_button.setEnabled(False)
         self.new_chat_button.setEnabled(False)
@@ -1089,11 +1207,117 @@ class ChatWindow(QMainWindow):
             dialog.close()
             dialog.deleteLater()
 
+    def _update_command_suggestions(self):
+        text = self.message_input.toPlainText()
+        cursor_position = self.message_input.textCursor().position()
+
+        # Suggestions are shown only for a command at the start
+        # of the composer, before any arguments are entered.
+        if (
+            not text.startswith("/")
+            or any(character.isspace() for character in text)
+            or cursor_position != len(text)
+        ):
+            self._hide_command_suggestions()
+            return
+
+        prefix = text.lower()
+
+        matches = [
+            (command, description)
+            for command, description in self.command_suggestions_data
+            if command.startswith(prefix)
+        ]
+
+        self.command_suggestions.clear()
+
+        for command, description in matches[:7]:
+            item = QListWidgetItem(
+                f"{command}    {description}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, command)
+            item.setToolTip(description)
+            self.command_suggestions.addItem(item)
+
+        visible = bool(matches)
+
+        self.command_suggestions.setVisible(visible)
+        self.message_input.set_command_suggestions_visible(visible)
+
+    def _hide_command_suggestions(self):
+        self.command_suggestions.hide()
+        self.command_suggestions.setCurrentRow(-1)
+        self.message_input.set_command_suggestions_visible(False)
+
+    def _move_command_suggestion_up(self):
+        count = self.command_suggestions.count()
+
+        if not count:
+            return
+
+        current = self.command_suggestions.currentRow()
+
+        if current <= 0:
+            self.command_suggestions.setCurrentRow(count - 1)
+        else:
+            self.command_suggestions.setCurrentRow(current - 1)
+
+    def _move_command_suggestion_down(self):
+        count = self.command_suggestions.count()
+
+        if not count:
+            return
+
+        current = self.command_suggestions.currentRow()
+
+        if current < 0 or current >= count - 1:
+            self.command_suggestions.setCurrentRow(0)
+        else:
+            self.command_suggestions.setCurrentRow(current + 1)
+
+    def _accept_command_suggestion(self, item=None):
+        if item is None:
+            item = self.command_suggestions.currentItem()
+
+        if item is None and self.command_suggestions.count():
+            item = self.command_suggestions.item(0)
+
+        if item is None:
+            self._hide_command_suggestions()
+            return
+
+        command = item.data(Qt.ItemDataRole.UserRole)
+
+        self._hide_command_suggestions()
+        self.message_input.setPlainText(command + " ")
+
+        cursor = self.message_input.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.message_input.setTextCursor(cursor)
+        self.message_input.setFocus()
+
+    def _select_command_suggestion_item(self, item):
+        self._accept_command_suggestion(item)
+
+    def _handle_command_suggestion_enter(self):
+        if self.command_suggestions.currentRow() >= 0:
+            self._accept_command_suggestion()
+        else:
+            self._hide_command_suggestions()
+            self.send_message()
 
     def _update_send_button(self):
+        if self.busy:
+            self.send_button.setText("…")
+            self.send_button.setToolTip("AI VT is working...")
+            self.send_button.setEnabled(False)
+            return
+
+        self.send_button.setText("↑")
+        self.send_button.setToolTip("Send message")
+
         can_send = (
             self.initialized
-            and not self.busy
             and bool(self.message_input.toPlainText().strip())
         )
         self.send_button.setEnabled(can_send)
@@ -1108,6 +1332,7 @@ class ChatWindow(QMainWindow):
         self._add_message("user", message)
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.send_button.setEnabled(False)
         self.status_label.setText("AI VT is thinking...")
@@ -1203,6 +1428,7 @@ class ChatWindow(QMainWindow):
         query = self.search_input.text().strip()
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.send_button.setEnabled(False)
         self.new_chat_button.setEnabled(False)
@@ -1271,6 +1497,7 @@ class ChatWindow(QMainWindow):
             return
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.history_list.setEnabled(False)
         self.new_chat_button.setEnabled(False)
@@ -1299,6 +1526,7 @@ class ChatWindow(QMainWindow):
             return
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.history_list.setEnabled(False)
         self.new_chat_button.setEnabled(False)
@@ -1339,6 +1567,7 @@ class ChatWindow(QMainWindow):
             return
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.history_list.setEnabled(False)
         self.new_chat_button.setEnabled(False)
@@ -1416,6 +1645,7 @@ class ChatWindow(QMainWindow):
             return
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.history_list.setEnabled(False)
         self.new_chat_button.setEnabled(False)
@@ -1442,6 +1672,7 @@ class ChatWindow(QMainWindow):
             return
 
         self.busy = True
+        self._update_send_button()
         self.message_input.setEnabled(False)
         self.history_list.setEnabled(False)
         self.new_chat_button.setEnabled(False)

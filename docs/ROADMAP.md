@@ -159,7 +159,9 @@ The existing assistant architecture and core workflows have been reviewed and te
 
 # Phase 3 — Advanced text chat GUI
 
-**Status: In progress — conversation management and message rendering implemented; further usability improvements underway**
+**Status: In progress — conversation management, message rendering,
+search and core composer interactions implemented; remaining usability,
+attachment and response-generation work underway**
 
 Develop a polished Windows desktop chat interface inspired by ChatGPT, while retaining the local-first architecture and reusing the existing assistant functionality.
 
@@ -224,8 +226,8 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 - [x] Improve automatic input-area resizing.
 - [x] Keep Enter-to-send and Shift+Enter for new lines.
 - [x] Add useful keyboard shortcuts.
-- [ ] Add slash-command suggestions.
-- [ ] Improve the Send and processing controls.
+- [x] Add slash-command suggestions.
+- [x] Improve the Send and processing controls.
 - [ ] Investigate safe local file attachments and drag-and-drop support, using existing file-access restrictions.
 
 ### 3.6 — Response generation improvements
@@ -243,7 +245,7 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 - [ ] Improve message spacing, margins and typography.
 - [ ] Improve scrolling and automatic scrolling to new responses.
 - [ ] Improve the welcome screen with useful suggested prompts.
-- [ ] Add subtle processing indicators.
+- [x] Add subtle processing indicators.
 - [ ] Improve window resizing and smaller-window behavior.
 - [ ] Ensure controls remain accessible and readable.
 
@@ -260,6 +262,7 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 - [x] Run the complete test suite.
 - [x] Verify existing assistant functionality remains intact through regression testing.
 - [x] Manually verify conversation title search, message-content search, clearing and opening results.
+- [x] Test slash-command suggestion extraction from the command reference.
 
 **Completion criteria:** The user can comfortably use the desktop GUI as the primary text-chat interface. Conversations can be managed conveniently, long titles fit the sidebar, and technical answers display with readable Markdown and properly formatted code blocks. Existing memory, file, PC-control, scope and conversation functionality remains intact.
 

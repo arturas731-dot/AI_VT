@@ -61,7 +61,7 @@ The \`src/\` directory is organized into the following functional areas.
 |---|---|
 | \`chat.py\` | Main application coordinator, shared state and main input loop |
 | \`assistant_startup.py\` | Database initialization and conversation restoration |
-| \`chat_commands.py\` | Help text, command aliases, normalization and command recognition |
+| `chat_commands.py` | Help text, command aliases, normalization, command recognition and slash-command suggestion data |
 | \`conversation_commands.py\` | Conversation management and manual file commands |
 | \`pc_commands.py\` | Explicit PC commands, natural-language PC actions and confirmation workflow |
 | \`pc_intent.py\` | Natural-language PC request filtering, classification and validation |
@@ -191,6 +191,13 @@ The current GUI includes:
 - A 200-pixel composer height limit with automatic scrolling to the newest text.
 - Keyboard shortcuts: Ctrl+N for a new conversation, Ctrl+K for conversation
   search, and Ctrl+L for the message composer.
+- A slash-command suggestion popup derived from the existing command
+  reference, with prefix filtering, keyboard navigation, Tab completion
+  and mouse selection.
+- Suggestions are shown when a slash command is being entered at the
+  beginning of the message, before arguments.
+- A Send button that displays an ellipsis and becomes disabled while
+  background operations are active, then returns to its normal state.
 
 Conversation history is stored using the existing `ChatHistory` SQLite
 implementation and restored when the GUI starts.
@@ -306,7 +313,9 @@ For consequential PC actions, the worker sends a confirmation request to the GUI
 
 The GUI must not duplicate the assistant's core business logic or use simulated terminal input as a replacement for direct module integration.
 
-Future message formatting, conversation management and streaming features should remain presentation-layer or appropriately separated backend enhancements.
+Future GUI features, including streaming, file attachments and settings,
+should remain presentation-layer or appropriately separated backend
+enhancements.
 
 Both interfaces should preserve the existing conversation-scope, memory and file-access policies.
 
@@ -321,7 +330,7 @@ Primary local models and components:
 | \`gemma4:12b\` | Optional legacy screen-vision functions |
 | Faster-Whisper \`small.en\` | Speech recognition |
 | Pocket TTS | Local speech synthesis |
-| PySide6 | Transparent avatar window; planned framework for the text GUI |
+| PySide6 | Transparent avatar window and desktop chat GUI |
 
 Python dependencies are pinned in \`requirements.txt\`. The current development environment uses Python 3.11 on Windows.
 
@@ -365,27 +374,32 @@ Known limitations include:
 - Speech recognition is configured for English.
 - Voice interruption recognizes a limited set of dedicated stop commands.
 - The avatar does not have phoneme-level lip synchronization.
-- The desktop GUI currently has basic text-chat functionality but needs further usability improvements.
-- Assistant responses are currently displayed as plain text rather than full Markdown-rendered content.
-- Syntax-highlighted code blocks and individual copy-code controls are not yet implemented.
-- Message-level actions such as copying, editing and regenerating responses are not yet implemented.
-- Conversation deletion and manual renaming are not yet available through the GUI.
-- Long conversation titles need improved display handling in the sidebar.
-- Conversation search is not yet integrated into the GUI.
 - The GUI uses non-streaming response generation.
 - Safe model-generation cancellation is not yet implemented.
-- Local file attachments and drag-and-drop support are not yet implemented in the GUI.
-- The desktop GUI does not yet provide a complete settings, memory-management or diagnostics interface.
-- The Gemma-based screen-analysis functions are not connected to the normal chat command workflow.
-- File access is restricted to supported formats and approved project folders.
-- Autonomous code modification is not implemented.
+- Local file attachments and drag-and-drop support are not yet implemented
+  in the GUI.
+- Conversation search uses literal text matching rather than semantic
+  search, and matching messages are not highlighted.
+- The desktop GUI does not yet provide a complete settings,
+  memory-management or diagnostics interface.
+- The Gemma-based screen-analysis functions are not connected to the
+  normal chat command workflow.
+- File access is restricted to supported formats and approved project
+  folders.
+- The controlled, user-approved code modification workflow planned
+  for Phase 7 is not yet implemented.
 
 ## 10. Architectural direction
 
 Future development should preserve the current separation of responsibilities.
 
-The planned text GUI should be a presentation layer over shared assistant logic. It should not create a second implementation of memory retrieval, conversation persistence, PC command handling or model interaction.
+The desktop GUI remains a presentation layer over shared assistant logic.
+It must not create a second implementation of memory retrieval,
+conversation persistence, PC command handling or model interaction.
+Future GUI enhancements should preserve this separation.
 
-New features should be placed in the module responsible for that capability rather than expanding \`chat.py\` unnecessarily. Additional modules should only be introduced when they provide a meaningful separation of responsibilities.
+New features should be placed in the module responsible for that capability
+rather than expanding `chat.py` unnecessarily. Additional modules should
+only be introduced when they provide a meaningful separation of responsibilities.
 
 The priority is a reliable, understandable and maintainable local assistant—not minimizing the line count of every individual file.
