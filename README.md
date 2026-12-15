@@ -33,6 +33,7 @@ Implemented:
 - Markdown rendering, syntax-highlighted code blocks and copy controls.
 - Editing the latest user message and regenerating the latest assistant response.
 - Local conversation search across conversation titles and saved messages.
+- An adaptive chat composer with automatic resizing and convenient keyboard shortcuts.
 
 Not yet implemented:
 

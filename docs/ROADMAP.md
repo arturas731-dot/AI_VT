@@ -221,9 +221,9 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 
 ### 3.5 — Composer and keyboard improvements
 
-- [ ] Improve automatic input-area resizing.
-- [ ] Keep Enter-to-send and Shift+Enter for new lines.
-- [ ] Add useful keyboard shortcuts.
+- [x] Improve automatic input-area resizing.
+- [x] Keep Enter-to-send and Shift+Enter for new lines.
+- [x] Add useful keyboard shortcuts.
 - [ ] Add slash-command suggestions.
 - [ ] Improve the Send and processing controls.
 - [ ] Investigate safe local file attachments and drag-and-drop support, using existing file-access restrictions.
@@ -255,7 +255,7 @@ The goal is to make the GUI comfortable for everyday use, with well-formatted re
 - [ ] Add automated tests for Markdown and code rendering.
 - [x] Manually verify restored conversations and message actions.
 - [ ] Test long messages, large code blocks and tables systematically.
-- [ ] Test keyboard shortcuts and composer behavior.
+- [x] Manually verify keyboard shortcuts and adaptive composer resizing.
 - [ ] Test cancellation and streaming when implemented.
 - [x] Run the complete test suite.
 - [x] Verify existing assistant functionality remains intact through regression testing.

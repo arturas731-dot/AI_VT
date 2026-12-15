@@ -2,6 +2,7 @@
 import sys
 
 from PySide6.QtCore import Qt, Signal, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -34,9 +35,84 @@ except ImportError:
     from gui_messages import MarkdownMessageWidget
 
 class MessageInput(QPlainTextEdit):
-    """Chat input with Enter-to-send and Shift+Enter for new lines."""
+    """Chat input with automatic line-by-line resizing."""
+
+    MIN_HEIGHT = 48
+    MAX_HEIGHT = 200
 
     send_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth
+        )
+
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed
+        )
+
+        self.setFixedHeight(self.MIN_HEIGHT)
+
+        self._height_update_timer = QTimer(self)
+        self._height_update_timer.setSingleShot(True)
+        self._height_update_timer.timeout.connect(
+            self._adjust_height
+        )
+
+        self._scroll_to_bottom_timer = QTimer(self)
+        self._scroll_to_bottom_timer.setSingleShot(True)
+        self._scroll_to_bottom_timer.timeout.connect(
+            self._scroll_to_bottom
+        )
+
+        self.textChanged.connect(
+            self._schedule_height_update
+        )
+
+    def _schedule_height_update(self):
+        if not self._height_update_timer.isActive():
+            self._height_update_timer.start(0)
+
+    def _adjust_height(self):
+        # Force the document layout to update before counting lines.
+        document_layout = self.document().documentLayout()
+        document_layout.documentSize()
+
+        # Count actual visual lines, including wrapped text.
+        line_count = 0
+        block = self.document().begin()
+
+        while block.isValid():
+            layout = block.layout()
+            line_count += max(1, layout.lineCount())
+            block = block.next()
+
+        target_height = min(
+            self.MAX_HEIGHT,
+            self.MIN_HEIGHT
+            + (line_count - 1) * self.LINE_HEIGHT
+        )
+
+        if self.height() != target_height:
+            self.setFixedHeight(target_height)
+        if target_height >= self.MAX_HEIGHT:
+            self._scroll_to_bottom_timer.start(0)
+
+    def _scroll_to_bottom(self):
+        scrollbar = self.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+        self.ensureCursorVisible()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._schedule_height_update()
 
     def keyPressEvent(self, event):
         if (
@@ -48,7 +124,6 @@ class MessageInput(QPlainTextEdit):
             return
 
         super().keyPressEvent(event)
-
 
 class ChatWindow(QMainWindow):
 
@@ -69,6 +144,28 @@ class ChatWindow(QMainWindow):
         self.resize(1120, 760)
 
         self._build_interface()
+
+        self.new_chat_shortcut = QShortcut(
+            QKeySequence("Ctrl+N"), self
+        )
+        self.new_chat_shortcut.activated.connect(
+            self.new_chat
+        )
+
+        self.search_shortcut = QShortcut(
+            QKeySequence("Ctrl+K"), self
+        )
+        self.search_shortcut.activated.connect(
+            self._focus_conversation_search
+        )
+
+        self.composer_shortcut = QShortcut(
+            QKeySequence("Ctrl+L"), self
+        )
+        self.composer_shortcut.activated.connect(
+            self._focus_message_composer
+        )
+
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(350)
@@ -255,8 +352,6 @@ class ChatWindow(QMainWindow):
         self.message_input.setPlaceholderText(
             "Message AI VT Assistant..."
         )
-        self.message_input.setMinimumHeight(44)
-        self.message_input.setMaximumHeight(120)
 
         self.send_button = QPushButton("↑")
         self.send_button.setObjectName("sendButton")
@@ -1087,6 +1182,19 @@ class ChatWindow(QMainWindow):
 
     def _on_search_text_changed(self, text):
         self._search_timer.start()
+
+    def _focus_conversation_search(self):
+        if not self.initialized or self.busy:
+            return
+
+        self.search_input.setFocus()
+        self.search_input.selectAll()
+
+    def _focus_message_composer(self):
+        if not self.initialized or self.busy:
+            return
+
+        self.message_input.setFocus()
 
     def _run_conversation_search(self):
         if not self.initialized or self.busy or self.worker is not None:

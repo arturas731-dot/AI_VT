@@ -186,6 +186,11 @@ The current GUI includes:
 - Processing and connection status indicators.
 - Existing conversation, file and PC command integration.
 - GUI confirmation dialogs for consequential PC actions.
+- An automatically resizing message composer that grows with explicit
+  line breaks and automatically wrapped text.
+- A 200-pixel composer height limit with automatic scrolling to the newest text.
+- Keyboard shortcuts: Ctrl+N for a new conversation, Ctrl+K for conversation
+  search, and Ctrl+L for the message composer.
 
 Conversation history is stored using the existing `ChatHistory` SQLite
 implementation and restored when the GUI starts.
