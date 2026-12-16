@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 MODEL_SIZE = "small.en"
+INTERRUPT_MODEL_SIZE = "tiny.en"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 MODEL_PATH = str(PROJECT_DIR / "models" / "whisper")
 
@@ -16,6 +17,7 @@ SILENCE_SECONDS = 2.0
 BLOCK_SIZE = 1024
 PRE_ROLL_BLOCKS = 5
 
+_interrupt_model = None
 _model = None
 
 
@@ -33,7 +35,20 @@ def load_voice_model():
 
     return _model
 
+def load_interrupt_model():
+    """Load the lightweight model used only for speech interruption."""
+    global _interrupt_model
 
+    if _interrupt_model is None:
+        print("AI: Loading Whisper interruption model...")
+        _interrupt_model = WhisperModel(
+            INTERRUPT_MODEL_SIZE,
+            device="cpu",
+            compute_type="int8",
+            download_root=MODEL_PATH
+        )
+
+    return _interrupt_model
 
 def listen_once():
     print("AI: Listening... Speak now.")
@@ -170,7 +185,7 @@ def listen_for_interrupt(
     }
 
     try:
-        model = load_voice_model()
+        model = load_interrupt_model()
 
         if stop_event.is_set():
             return
@@ -260,14 +275,30 @@ def listen_for_interrupt(
                             segment.text.strip()
                             for segment in segments
                         ).strip()
-
                         command = " ".join(
                             recognized.lower()
                             .strip(" \t\r\n.,!?;:\"'")
                             .split()
                         )
 
-                        if command in interrupt_commands:
+                        command_words = [
+                            word.strip(".,!?;:\"'()[]{}")
+                            for word in command.split()
+                        ]
+                        command_words = [
+                            word for word in command_words if word
+                        ]
+
+                        interrupt_detected = any(
+                            command_words[i:i + len(phrase.split())]
+                            == phrase.split()
+                            for phrase in interrupt_commands
+                            for i in range(
+                                len(command_words) - len(phrase.split()) + 1
+                            )
+                        )
+
+                        if interrupt_detected:
                             interrupted_event.set()
                             stop_event.set()
 

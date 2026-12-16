@@ -232,7 +232,7 @@ class VoiceInputTests(unittest.TestCase):
         failed_event = __import__("threading").Event()
 
         with (
-            patch("src.voice_input.load_voice_model", return_value=Mock()),
+            patch("src.voice_input.load_interrupt_model", return_value=Mock()),
             patch(
                 "src.voice_input.sd.InputStream",
                 side_effect=RuntimeError("Microphone unavailable")
@@ -260,7 +260,7 @@ class VoiceInputTests(unittest.TestCase):
         fake_stream = StopAfterCalibrationStream(stop_event)
 
         with (
-            patch("src.voice_input.load_voice_model", return_value=Mock()),
+            patch("src.voice_input.load_interrupt_model", return_value=Mock()),
             patch(
                 "src.voice_input.sd.InputStream",
                 return_value=fake_stream
@@ -304,7 +304,7 @@ class VoiceInputTests(unittest.TestCase):
         )
 
         with (
-            patch("src.voice_input.load_voice_model", return_value=model),
+            patch("src.voice_input.load_interrupt_model", return_value=model),
             patch(
                 "src.voice_input.sd.InputStream",
                 return_value=fake_stream

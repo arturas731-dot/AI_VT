@@ -512,7 +512,8 @@ def answer_question(
     print_response=True,
     speak_response=True,
     on_response=None,
-    replace_latest_exchange=False
+    replace_latest_exchange=False,
+    attached_file_context=None
 ):
     """
     Generate an answer using conversation history,
@@ -570,6 +571,7 @@ def answer_question(
             find_relevant_unresolved_conflict=find_relevant_unresolved_conflict,
             memories_with_importance=memories_with_importance,
             excluded_message_ids=excluded_message_ids,
+            attached_file_context=attached_file_context,
         )
 
     except Exception as error:

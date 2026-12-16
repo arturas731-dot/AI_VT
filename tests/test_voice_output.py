@@ -1,42 +1,57 @@
+
+import io
+import json
 import os
 import unittest
 from unittest.mock import call, patch
 
+import numpy as np
+
 import src.voice_output as voice_output
 
 
-class FakeAudioChunk:
-
-    def __init__(self, values):
-        self.values = values
-
-    def detach(self):
-        return self
-
-    def cpu(self):
-        return self
-
-    def numpy(self):
-        return self.values
-
-
-class FakeModel:
+class FakeWorkerProcess:
+    """Simulate the TTS worker's JSON and binary audio protocol."""
 
     def __init__(self, chunks):
-        self.sample_rate = 24000
-        self.chunks = chunks
-        self.calls = []
+        self.stdin = io.BytesIO()
+        self.stdout = io.BytesIO()
+        self.set_chunks(chunks)
 
-    def generate_audio_stream(self, state, text, stop):
-        self.calls.append((state, text, stop))
-        return iter(self.chunks)
+    def set_chunks(self, chunks):
+        response = bytearray()
+
+        for chunk in chunks:
+            audio = np.asarray(chunk, dtype="<f4").reshape(-1)
+
+            response.extend(
+                json.dumps({
+                    "type": "chunk",
+                    "n": len(audio)
+                }).encode("utf-8") + b"\n"
+            )
+            response.extend(audio.tobytes())
+
+        response.extend(b'{"type":"done"}\n')
+        self.stdout = io.BytesIO(response)
+
+    def poll(self):
+        # The simulated worker remains alive throughout the test.
+        return None
+
+    @property
+    def commands(self):
+        return [
+            json.loads(line)
+            for line in self.stdin.getvalue().splitlines()
+        ]
 
 
 class FakeOutputStream:
-
     def __init__(self):
         self.writes = []
         self.on_write = None
+        self.abort_calls = 0
 
     def __enter__(self):
         return self
@@ -45,10 +60,13 @@ class FakeOutputStream:
         return False
 
     def write(self, audio):
-        self.writes.append(audio)
+        self.writes.append(np.asarray(audio).copy())
 
         if self.on_write:
             self.on_write()
+
+    def abort(self):
+        self.abort_calls += 1
 
 
 class VoiceOutputTests(unittest.TestCase):
@@ -60,26 +78,32 @@ class VoiceOutputTests(unittest.TestCase):
         )
         self.tts_environment.start()
         self.addCleanup(self.tts_environment.stop)
-        self.original_model = voice_output._model
-        self.original_voice_state = voice_output._voice_state
 
-        self.model = FakeModel([
-            FakeAudioChunk([0.1, 0.2]),
-            FakeAudioChunk([0.3, 0.4])
+        self.original_worker = voice_output._worker
+        self.original_sample_rate = voice_output._worker_sample_rate
+
+        self.worker = FakeWorkerProcess([
+            [0.1, 0.2],
+            [0.3, 0.4]
         ])
 
+        voice_output._worker = self.worker
+        voice_output._worker_sample_rate = 24000
+
+        self.addCleanup(
+            setattr,
+            voice_output,
+            "_worker",
+            self.original_worker
+        )
+        self.addCleanup(
+            setattr,
+            voice_output,
+            "_worker_sample_rate",
+            self.original_sample_rate
+        )
+
         self.output_stream = FakeOutputStream()
-
-        voice_output._model = self.model
-        voice_output._voice_state = object()
-
-        self.addCleanup(
-            setattr, voice_output, "_model", self.original_model
-        )
-        self.addCleanup(
-            setattr, voice_output, "_voice_state",
-            self.original_voice_state
-        )
 
     @staticmethod
     def mark_listener_ready(
@@ -102,7 +126,7 @@ class VoiceOutputTests(unittest.TestCase):
 
     def common_patches(self, listener):
         return (
-            patch("src.voice_output.initialize_voice"),
+            patch("src.voice_output.initialize_voice", return_value=True),
             patch("src.voice_output.start_avatar"),
             patch("src.voice_output.set_speaking"),
             patch(
@@ -129,8 +153,20 @@ class VoiceOutputTests(unittest.TestCase):
 
         self.assertTrue(result)
         self.assertEqual(len(self.output_stream.writes), 2)
-        self.assertEqual(self.model.calls[0][1], "Hello Jane")
-        self.assertTrue(self.model.calls[0][2].is_set())
+
+        np.testing.assert_array_equal(
+            self.output_stream.writes[0],
+            np.array([0.1, 0.2], dtype=np.float32)
+        )
+        np.testing.assert_array_equal(
+            self.output_stream.writes[1],
+            np.array([0.3, 0.4], dtype=np.float32)
+        )
+
+        self.assertEqual(
+            self.worker.commands,
+            [{"cmd": "generate", "text": "Hello Jane"}]
+        )
 
         set_speaking.assert_has_calls([
             call(True),
@@ -164,17 +200,17 @@ class VoiceOutputTests(unittest.TestCase):
             interrupted["event"] = interrupted_event
             ready_event.set()
 
+        self.worker.set_chunks([
+            [0.1],
+            [0.2],
+            [0.3]
+        ])
+
         self.output_stream.on_write = (
             lambda: interrupted["event"].set()
             if "event" in interrupted
             else None
         )
-
-        self.model.chunks = [
-            FakeAudioChunk([0.1]),
-            FakeAudioChunk([0.2]),
-            FakeAudioChunk([0.3])
-        ]
 
         patches = self.common_patches(listener)
 
@@ -185,14 +221,21 @@ class VoiceOutputTests(unittest.TestCase):
             patches[3],
             patches[4]
         ):
-            result = voice_output.speak("This speech will be interrupted")
+            result = voice_output.speak(
+                "This speech will be interrupted"
+            )
 
         self.assertTrue(result)
         self.assertEqual(len(self.output_stream.writes), 1)
-        self.assertTrue(self.model.calls[0][2].is_set())
+        self.assertGreater(self.output_stream.abort_calls, 0)
+
+        self.assertIn(
+            {"cmd": "stop"},
+            self.worker.commands
+        )
 
     def test_empty_audio_generation_returns_false(self):
-        self.model.chunks = []
+        self.worker.set_chunks([])
 
         patches = self.common_patches(self.mark_listener_ready)
 
