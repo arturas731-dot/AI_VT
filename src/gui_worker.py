@@ -14,6 +14,13 @@ try:
 except ImportError:
     from conversation_titles import generate_conversation_title
 
+try:
+    from . import gui_attachments
+    from .scope_policy import should_search_project_files
+except ImportError:
+    import gui_attachments
+    from scope_policy import should_search_project_files
+
 class AssistantWorker(QThread):
     """Run assistant and conversation database operations in a worker."""
 
@@ -35,6 +42,7 @@ class AssistantWorker(QThread):
         message=None,
         conversation_id=None,
         scope=None,
+        attachment_paths=None,
         parent=None
     ):
         super().__init__(parent)
@@ -43,6 +51,7 @@ class AssistantWorker(QThread):
         self.message = message
         self.conversation_id = conversation_id
         self.scope = scope
+        self.attachment_paths = tuple(attachment_paths or ())
 
     def run(self):
         try:
@@ -343,10 +352,63 @@ class AssistantWorker(QThread):
             return "yes" if request["approved"] else "no"
 
 
+    def _process_attached_message(self, message):
+        """Process a normal chat request with temporary file attachments."""
+
+        scope = assistant_chat.active_conversation_scope
+
+        if not should_search_project_files(scope):
+            self.response_ready.emit(
+                "File attachments are unavailable in Test scope. "
+                "Switch to Personal or Project scope."
+            )
+            return
+
+        if message.startswith("/"):
+            self.response_ready.emit(
+                "Remove attachments before using slash commands."
+            )
+            return
+
+        try:
+            attached_context = gui_attachments.read_attachments(
+                self.attachment_paths
+            )
+
+        except gui_attachments.AttachmentError as error:
+            self.response_ready.emit(str(error))
+            return
+
+        response = []
+
+        success = assistant_chat.answer_question(
+            message,
+            print_response=False,
+            speak_response=False,
+            on_response=response.append,
+            attached_file_context=attached_context
+        )
+
+        if success and response:
+            self._emit_active_conversation()
+            self._update_generated_conversation_title()
+            self._emit_conversation_list()
+
+        else:
+            self.failed.emit(
+                "I couldn't process the attached files. "
+                "Please check the local model and logs."
+            )
+
+
     def _process_message(self):
         message = (self.message or "").strip()
 
         if not message:
+            return
+
+        if self.attachment_paths:
+            self._process_attached_message(message)
             return
 
         # HELP

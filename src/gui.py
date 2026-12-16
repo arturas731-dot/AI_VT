@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QComboBox,
+    QFileDialog,
     QMessageBox,
     QInputDialog,
     QMenu,
@@ -39,6 +40,11 @@ try:
 except ImportError:
     from chat_commands import get_slash_command_suggestions
 
+try:
+    from . import gui_attachments
+except ImportError:
+    import gui_attachments
+
 class MessageInput(QPlainTextEdit):
     """Chat input with automatic line-by-line resizing."""
 
@@ -46,6 +52,8 @@ class MessageInput(QPlainTextEdit):
     MAX_HEIGHT = 200
 
     send_requested = Signal()
+
+    files_dropped = Signal(list)
 
     suggestion_previous_requested = Signal()
     suggestion_next_requested = Signal()
@@ -55,6 +63,8 @@ class MessageInput(QPlainTextEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+
+        self.setAcceptDrops(True)
 
         self.command_suggestions_visible = False
 
@@ -88,6 +98,42 @@ class MessageInput(QPlainTextEdit):
         self.textChanged.connect(
             self._schedule_height_update
         )
+
+    def dragEnterEvent(self, event):
+        if (
+            event.mimeData().hasUrls()
+            and any(url.isLocalFile() for url in event.mimeData().urls())
+        ):
+            event.acceptProposedAction()
+            return
+
+        super().dragEnterEvent(event)
+
+
+    def dragMoveEvent(self, event):
+        if (
+            event.mimeData().hasUrls()
+            and any(url.isLocalFile() for url in event.mimeData().urls())
+        ):
+            event.acceptProposedAction()
+            return
+
+        super().dragMoveEvent(event)
+
+
+    def dropEvent(self, event):
+        paths = [
+            url.toLocalFile()
+            for url in event.mimeData().urls()
+            if url.isLocalFile()
+        ]
+
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+            return
+
+        super().dropEvent(event)
 
     def _schedule_height_update(self):
         if not self._height_update_timer.isActive():
@@ -188,6 +234,7 @@ class ChatWindow(QMainWindow):
         self.conversation_id = None
         self.conversation_scope = None
         self._last_search_query = None
+        self.attachments = []
 
         self.command_suggestions_data = (
             get_slash_command_suggestions()
@@ -401,7 +448,53 @@ class ChatWindow(QMainWindow):
         inner_layout.setContentsMargins(16, 10, 10, 10)
         inner_layout.setSpacing(10)
 
+        # ATTACHMENT PREVIEW
+        self.attachment_panel = QWidget(composer_area)
+
+        attachment_panel_layout = QHBoxLayout(
+            self.attachment_panel
+        )
+        attachment_panel_layout.setContentsMargins(0, 0, 0, 0)
+        attachment_panel_layout.setSpacing(8)
+
+        self.attachment_list = QListWidget()
+        self.attachment_list.setObjectName("attachmentList")
+        self.attachment_list.setFixedHeight(64)
+
+        self.attachment_list.itemSelectionChanged.connect(
+            self._update_attachment_controls
+        )
+
+        self.remove_attachment_button = QPushButton("Remove")
+        self.remove_attachment_button.setObjectName(
+            "removeAttachmentButton"
+        )
+        self.remove_attachment_button.clicked.connect(
+            self._remove_selected_attachment
+        )
+
+        attachment_panel_layout.addWidget(
+            self.attachment_list, 1
+        )
+        attachment_panel_layout.addWidget(
+            self.remove_attachment_button
+        )
+
+        self.attachment_panel.hide()
+
         self.message_input = MessageInput()
+        self.attach_button = QPushButton("＋")
+        self.attach_button.setObjectName("attachButton")
+        self.attach_button.setFixedSize(38, 38)
+        self.attach_button.setToolTip("Attach local files")
+        self.attach_button.clicked.connect(
+            self._choose_attachments
+        )
+
+        self.message_input.files_dropped.connect(
+            self._add_attachment_paths
+        )
+
         self.message_input.setObjectName("messageInput")
         self.message_input.setPlaceholderText(
             "Message AI VT Assistant..."
@@ -440,6 +533,7 @@ class ChatWindow(QMainWindow):
             self._hide_command_suggestions
         )
 
+        inner_layout.addWidget(self.attach_button)
         inner_layout.addWidget(self.message_input, 1)
         inner_layout.addWidget(self.send_button)
 
@@ -463,6 +557,7 @@ class ChatWindow(QMainWindow):
         )
 
         composer_layout.addWidget(self.command_suggestions)
+        composer_layout.addWidget(self.attachment_panel)
         composer_layout.addWidget(composer)
 
         composer_note = QLabel(
@@ -1013,7 +1108,8 @@ class ChatWindow(QMainWindow):
         operation,
         message=None,
         conversation_id=None,
-        scope=None
+        scope=None,
+        attachment_paths=None
     ):
         if self.worker is not None:
             return
@@ -1023,6 +1119,7 @@ class ChatWindow(QMainWindow):
             message=message,
             conversation_id=conversation_id,
             scope=scope,
+            attachment_paths=attachment_paths,
             parent=self
         )
 
@@ -1076,6 +1173,7 @@ class ChatWindow(QMainWindow):
         )
 
         self.initialized = True
+        self._update_attachment_controls()
         self.connection_label.setText("● Connected")
         self.status_label.setText("Assistant ready.")
         self.search_input.setEnabled(True)
@@ -1105,6 +1203,7 @@ class ChatWindow(QMainWindow):
         self.scope_selector.setEnabled(self.initialized)
         self.history_list.setEnabled(self.initialized)
 
+        self._update_attachment_controls()
         self._update_send_button()
 
         if (
@@ -1306,6 +1405,121 @@ class ChatWindow(QMainWindow):
             self._hide_command_suggestions()
             self.send_message()
 
+
+    def _update_attachment_controls(self):
+        allowed_scope = self.conversation_scope in {
+            "personal",
+            "project"
+        }
+
+        can_manage = (
+            self.initialized
+            and not self.busy
+            and allowed_scope
+        )
+
+        self.attach_button.setEnabled(can_manage)
+        self.attachment_list.setEnabled(can_manage)
+
+        self.remove_attachment_button.setEnabled(
+            can_manage
+            and self.attachment_list.currentRow() >= 0
+        )
+
+
+    def _choose_attachments(self):
+        if not self.initialized or self.busy:
+            return
+
+        if self.conversation_scope == "test":
+            QMessageBox.information(
+                self,
+                "Attachments unavailable",
+                "Attachments are disabled in Test scope."
+            )
+            return
+
+        filenames, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Attach local files",
+            "",
+            "Supported files (*.txt *.pdf *.docx *.py)"
+        )
+
+        if filenames:
+            self._add_attachment_paths(filenames)
+
+
+    def _add_attachment_paths(self, filenames):
+        if not self.initialized or self.busy:
+            return
+
+        if self.conversation_scope not in {"personal", "project"}:
+            QMessageBox.information(
+                self,
+                "Attachments unavailable",
+                "Switch to Personal or Project scope to attach files."
+            )
+            return
+
+        errors = []
+
+        for filename in filenames:
+            try:
+                path = gui_attachments.validate_attachment(filename)
+
+            except gui_attachments.AttachmentError as error:
+                errors.append(f"{filename}: {error}")
+                continue
+
+            if path in self.attachments:
+                continue
+
+            if len(self.attachments) >= gui_attachments.MAX_ATTACHMENT_FILES:
+                errors.append(
+                    "A maximum of five files can be attached."
+                )
+                break
+
+            self.attachments.append(path)
+
+        self._refresh_attachment_list()
+
+        if errors:
+            QMessageBox.warning(
+                self,
+                "Some files could not be attached",
+                "\n".join(errors)
+            )
+
+
+    def _refresh_attachment_list(self):
+        self.attachment_list.clear()
+
+        for path in self.attachments:
+            item = QListWidgetItem(path.name)
+            item.setToolTip(str(path))
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+
+            self.attachment_list.addItem(item)
+
+        self.attachment_panel.setVisible(
+            bool(self.attachments)
+        )
+
+        self._update_attachment_controls()
+
+
+    def _remove_selected_attachment(self):
+        row = self.attachment_list.currentRow()
+
+        if row < 0:
+            return
+
+        self.attachments.pop(row)
+        self._refresh_attachment_list()
+
+
     def _update_send_button(self):
         if self.busy:
             self.send_button.setText("…")
@@ -1328,18 +1542,25 @@ class ChatWindow(QMainWindow):
         if not message or not self.initialized or self.busy:
             return
 
+        attachment_paths = tuple(self.attachments)
+
         self.message_input.clear()
         self._add_message("user", message)
 
         self.busy = True
         self._update_send_button()
+        self._update_attachment_controls()
+
         self.message_input.setEnabled(False)
         self.send_button.setEnabled(False)
+
         self.status_label.setText("AI VT is thinking...")
 
-        self._start_worker("message", message)
-
-
+        self._start_worker(
+            "message",
+            message,
+            attachment_paths=attachment_paths
+        )
 
     def _on_conversations_updated(self, conversations):
         query = self.search_input.text().strip()
@@ -1452,7 +1673,8 @@ class ChatWindow(QMainWindow):
     def _display_conversation(self, conversation_id, scope, history):
         self.conversation_id = conversation_id
         self.conversation_scope = scope
-
+        self.attachments.clear()
+        self._refresh_attachment_list()
         self.scope_selector.blockSignals(True)
 
         index = self.scope_selector.findData(scope)
